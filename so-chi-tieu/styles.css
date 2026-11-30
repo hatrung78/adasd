@@ -207,3 +207,67 @@ textarea { width: 100%; border: 1px solid var(--line); background: var(--bg); co
   .top .month { padding-left: 0; }
   .tabs button { font-size: 11px; white-space: nowrap; }
 }
+
+.banner small { display: block; font-size: 13.5px; font-weight: 400; }
+
+/* ---------- Lịch, tìm kiếm, khoản cố định, quỹ ---------- */
+.center { text-align: center; margin: 0; }
+.center .ico { margin: 0 auto 6px; width: 52px; height: 52px; border-radius: 16px; }
+.center .ico svg { width: 27px; height: 27px; }
+.stacked { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.seg button { border: 0; background: none; min-height: 40px; border-radius: 10px; font-size: 15px; color: var(--dim); }
+.seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 650; box-shadow: 0 1px 3px rgb(0 0 0 / .14); }
+main > .seg { background: var(--line); }
+input[type=search] { background: var(--card) !important; -webkit-appearance: none; appearance: none; }
+.filters { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; scrollbar-width: none; }
+.filters::-webkit-scrollbar { display: none; }
+.filters button { flex: none; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 8px 14px; min-height: 40px; font-size: 14.5px; }
+.filters button[aria-pressed="true"] { background: var(--main); color: var(--main-ink); border-color: transparent; font-weight: 600; }
+button.cat { width: 100%; border: 0; background: none; text-align: left; padding: 9px 0; }
+.cat small { font-size: 13px; }
+.warmtext { color: var(--warm-text); }
+.cat .bar.near i { background: var(--warm); }
+:root { --warm-text: #8a5410; }
+@media (prefers-color-scheme: dark) { :root { --warm-text: #e9b873; } }
+.vs { margin: 0; text-align: center; font-size: 14.5px; color: var(--dim); }
+.ask { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ask .grow { min-width: 120px; }
+.ask small { display: block; color: var(--dim); font-size: 13.5px; }
+.ask .btn { min-height: 44px; padding: 8px 14px; }
+.goal h2 { margin: 0 0 8px; }
+.cal { padding: 12px; }
+.cal-head, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-head { font-size: 12.5px; color: var(--dim); text-align: center; margin-bottom: 4px; }
+.cal-grid button { display: grid; align-content: center; justify-items: center; gap: 1px; border: 2px solid transparent; border-radius: 12px; padding: 4px 0; min-height: 50px; min-width: 0; background: color-mix(in srgb, var(--main) var(--heat), var(--bg)); }
+.cal-grid button span { font-size: 15px; }
+.cal-grid button small { font-size: 11px; color: var(--ink); }
+.cal-grid .is-today span { font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+.cal-grid button[aria-pressed="true"] { border-color: var(--ink); }
+
+.due { grid-column: 1 / -1; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--soft); color: var(--main-text); font-weight: 600; }
+.plain > summary { padding: 12px 4px; min-height: 44px; color: var(--main-text); }
+.filters.in { margin: 12px -12px; padding: 0 12px 2px; }
+.cal-grid button.inside { background: color-mix(in srgb, var(--main) calc(var(--heat) + 16%), var(--card)); }
+.cal-grid button[aria-pressed="true"] { border-color: var(--main); background: var(--main); color: var(--main-ink); }
+.cal-grid button[aria-pressed="true"] small { color: inherit; }
+
+/* ---------- Màn ghi khoản chi gọn lại ---------- */
+.amount:focus::placeholder { color: transparent; }
+.amount-box { gap: 0; }
+[data-guess]:empty { display: none; }
+dialog form:has(.amount) { gap: 12px; }
+.picks label { padding: 6px 2px; }
+.chips.tight { gap: 6px; }
+.chips.tight span { padding: 8px 12px; min-height: 40px; display: grid; place-items: center; }
+dialog { scrollbar-width: thin; }
+
+.wide2 { grid-column: 1 / -1; }
+.sched { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.sched-sum { margin: 0; display: grid; gap: 2px; }
+.sched-sum b { font-size: 20px; }
+.sched-sum span { color: var(--dim); font-size: 14px; }
+.sched summary { margin-top: 8px; color: var(--main-text); min-height: 32px; }
+.sched .row { padding: 7px 0; font-size: 15px; }
+.debt .plain { border-top: 1px solid var(--line); margin-top: 4px; }
+.debt .plain > summary { list-style: revert; display: list-item; min-height: 0; padding: 12px 2px; font-size: 15px; }
+.debt .plain > summary::after { content: none; }

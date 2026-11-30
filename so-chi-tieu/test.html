@@ -72,6 +72,112 @@ throws('chặn số tiền chữ', () => { const x = JSON.parse(JSON.stringify(s
 throws('chặn mã chứa HTML', () => { const x = JSON.parse(JSON.stringify(s)); x.cats[0].id = '"><img>'; C.cleanState(x); });
 throws('chặn ngày sai', () => { const x = JSON.parse(JSON.stringify(s)); x.expenses[0].date = '2026-02-31'; C.cleanState(x); });
 
+// Ngày hạn
+const p = C.defaults();
+p.debts = [{ id: 'd1', name: 'A', dueDay: 31, items: [{ month: '2027-02', amount: 1, paid: false }] }, { id: 'd2', name: 'B', dueDay: 5, items: [{ month: '2027-02', amount: 2, paid: false }] }, { id: 'd3', name: 'C', items: [{ month: '2027-02', amount: 3, paid: false }] }];
+eq('hạn 31 ở tháng 2, xếp theo ngày', C.dueIn(p, '2027-02').map(d => [d.debt.name, d.date]), [['B', '2027-02-05'], ['A', '2027-02-28'], ['C', null]]);
+eq('quá hạn theo ngày', [C.isOverdue(p.debts[1], p.debts[1].items[0], '2027-02-05'), C.isOverdue(p.debts[1], p.debts[1].items[0], '2027-02-06')], [false, true]);
+eq('quá hạn khi không có ngày', [C.isOverdue(p.debts[2], p.debts[2].items[0], '2027-02-28'), C.isOverdue(p.debts[2], p.debts[2].items[0], '2027-03-01')], [false, true]);
+eq('đếm ngày qua năm', C.daysBetween('2026-12-30', '2027-01-02'), 3);
+throws('chặn ngày hạn sai', () => { const x = JSON.parse(JSON.stringify(p)); x.debts[0].dueDay = '<b>'; C.cleanState(x); });
+// Khoản cố định
+const rc = C.defaults();
+rc.recurs = [{ id: 'r1', name: 'Mạng', amount: 200000, cat: 'c3', src: 's2', need: 'can', day: 31, done: '2026-10' }];
+eq('ngày 31 rơi vào 30/11', C.recursDue(rc, '2026-11-30').map(x => x.date), ['2026-11-30']);
+eq('chưa tới ngày thì chưa hỏi', C.recursDue(rc, '2026-11-29').length, 0);
+rc.recurs[0].done = '2026-11';
+eq('ghi rồi thì thôi', C.recursDue(rc, '2026-11-30').length, 0);
+eq('tháng sau hỏi lại', C.recursDue(rc, '2026-12-31').length, 1);
+// Quỹ
+const go = { id: 'g1', log: [{ date: '2026-11-05', amount: 500000 }, { date: '2026-12-05', amount: 300000 }, { date: '2026-12-06', amount: -100000 }], name: 'Tết', target: 3000000, deadline: '2027-02' };
+eq('quỹ', C.goalInfo(go, '2026-12'), { saved: 700000, left: 2300000, months: 3, perMonth: 767000, thisMonth: 200000 });
+eq('quỹ quá hạn', C.goalInfo(go, '2027-03').months, 0);
+rc.goals = [go];
+eq('giữ quỹ và khoản cố định khi nhập lại', C.cleanState(JSON.parse(JSON.stringify(rc))), rc);
+throws('chặn quỹ không số tiền', () => { const x = JSON.parse(JSON.stringify(rc)); x.goals[0].target = 0; C.cleanState(x); });
+throws('chặn khoản cố định danh mục lạ', () => { const x = JSON.parse(JSON.stringify(rc)); x.recurs[0].cat = 'zz'; C.cleanState(x); });
+{ const x = JSON.parse(JSON.stringify(rc)); delete x.goals; delete x.recurs; eq('file cũ chưa có quỹ', [C.cleanState(x).goals, C.cleanState(x).recurs], [[], []]); }
+// Lịch, so sánh, tìm kiếm
+eq('tổng theo ngày', C.dayTotals(s, '2026-12'), { '2026-12-01': 315000 });
+eq('cùng kỳ tháng trước', C.vsLastMonth(s, '2027-01-01'), { now: 99000, before: 315000 });
+eq('không có tháng trước', C.vsLastMonth(s, '2026-12-05'), null);
+eq('bỏ dấu', C.plain('Đổ xăng Cà phê'), 'do xang ca phe');
+// Ngày trả theo từng nguồn
+const spl = { rule: 'cycle', stmtDay: 24, dueDay: 10 }, card = { rule: 'cycle', stmtDay: 20, dueDay: 5 }, easy = { rule: 'same' };
+eq('SPayLater trước 24/10', C.firstDueDate(spl, '2026-10-23'), '2026-11-10');
+eq('SPayLater đúng 24/10 tính kỳ này', C.firstDueDate(spl, '2026-10-24'), '2026-11-10');
+eq('SPayLater sau 24/10', C.firstDueDate(spl, '2026-10-25'), '2026-12-10');
+eq('SPayLater qua năm', C.firstDueDate(spl, '2026-11-30'), '2027-01-10');
+eq('SEasy 24/10', C.firstDueDate(easy, '2026-10-24'), '2026-11-24');
+eq('SEasy vay ngày 28', C.firstDueDate(easy, '2027-01-28'), '2027-02-28');
+eq('SEasy vay 30/11 trả 1/1', C.firstDueDate(easy, '2026-11-30'), '2027-01-01');
+eq('SEasy vay 31/12 trả 1/2', C.firstDueDate(easy, '2026-12-31'), '2027-02-01');
+eq('Thẻ trước 20/10', C.firstDueDate(card, '2026-10-19'), '2026-11-05');
+eq('Thẻ sau 20/10', C.firstDueDate(card, '2026-10-21'), '2026-12-05');
+eq('hạn lớn hơn ngày kiểm kê thì cùng tháng', C.firstDueDate({ rule: 'cycle', stmtDay: 5, dueDay: 25 }, '2026-10-03'), '2026-10-25');
+eq('kiểm kê 31 ở tháng 2', C.firstDueDate({ rule: 'cycle', stmtDay: 31, dueDay: 15 }, '2027-02-28'), '2027-03-15');
+eq('nguồn không quy tắc', C.firstDue({}, '2026-12-05'), { month: '2027-01', dueDay: 0 });
+eq('kỳ kiểm kê trước ngày 24', C.cycleOf(spl, '2026-11-10'), { from: '2026-10-25', to: '2026-11-24' });
+eq('kỳ kiểm kê sau ngày 24', C.cycleOf(spl, '2026-11-30'), { from: '2026-11-25', to: '2026-12-24' });
+eq('cộng ngày qua năm', C.addDays('2026-12-31', 1), '2027-01-01');
+const bl = C.defaults();
+const buy = (id, src, date, amount, n) => { const x = bl.srcs.find(s => s.id === src), f = C.firstDue(x, date); bl.debts.push({ id: 'd' + id, name: 'x', dueDay: f.dueDay, items: C.splitInstallments(amount, n, f.month) }); bl.expenses.push({ id: 'e' + id, date, note: '', cat: 'c1', src, amount, need: 'can', debtId: 'd' + id }); };
+buy('1', 's4', '2026-10-20', 300000, 1); buy('2', 's4', '2026-10-24', 600000, 3); buy('3', 's6', '2026-10-25', 100000, 1);
+eq('gom hóa đơn', C.bills(bl).map(b => [b.name, b.date, b.total, b.refs.length]), [['SPayLater', '2026-11-10', 500000, 2], ['Thẻ tín dụng', '2026-12-05', 100000, 1], ['SPayLater', '2026-12-10', 200000, 1], ['SPayLater', '2027-01-10', 200000, 1]]);
+C.bills(bl)[0].refs.forEach(i => { i.paid = true; });
+eq('trả rồi vẫn còn, đánh dấu đã trả', [C.bills(bl).length, C.bills(bl)[0].paid, C.bills(bl)[0].left, C.bills(bl)[1].paid], [4, true, 0, false]);
+C.bills(bl)[0].refs[0].paid = false;
+eq('trả một phần', [C.bills(bl)[0].paid, C.bills(bl)[0].done, C.bills(bl)[0].left], [false, 1, 300000]);
+eq('hóa đơn quá hạn', [C.billOverdue(C.bills(bl)[0], '2026-11-10'), C.billOverdue(C.bills(bl)[0], '2026-11-11')], [false, true]);
+eq('nhập lại giữ quy tắc', C.cleanState(JSON.parse(JSON.stringify(bl))), bl);
+const om = { v: 1, cats: [{ id: 'c1', name: 'A', limit: 0 }], srcs: [{ id: 's3', name: 'Thẻ', later: false }, { id: 's4', name: 'SPayLater', later: true }, { id: 's5', name: 'SEasy', later: true }], months: {}, expenses: [], debts: [] };
+const up = C.cleanState(om);
+eq('nâng cấp lần đầu', [C.addBillingRules(up), C.addBillingRules(up)], [true, false]);
+eq('nâng cấp đúng', up.srcs.map(s => [s.name, s.rule || '', s.stmtDay || 0, s.dueDay || 0]), [['Thẻ', '', 0, 0], ['SPayLater', 'cycle', 24, 10], ['SEasy', 'same', 0, 0], ['Thẻ tín dụng', 'cycle', 20, 5]]);
+throws('chặn kiểm kê sai', () => { const x = JSON.parse(JSON.stringify(bl)); x.srcs[3].stmtDay = 99; C.cleanState(x); });
+
+// Lãi, phí trả góp
+const amt = x => x.map(i => i.amount), feeSum = x => C.sum(x.map(i => i.fee || 0)), prin = x => C.sum(x.map(i => i.amount - (i.fee || 0)));
+const F = k => C.PRESETS[k].fees, B = (k, p, n, r) => C.buildItems(F(k), p, n, '2026-12', r === undefined ? C.rateOf(F(k), n) : r);
+eq('SPayLater 1 kỳ 0%', amt(B('spaylater', 300000, 1)), [300000]);
+eq('SPayLater 2 kỳ, ví dụ của Shopee', amt(B('spaylater', 300000, 2)), [158850, 158850]);
+eq('SPayLater 3 kỳ, ví dụ của Shopee', amt(B('spaylater', 300000, 3)), [108850, 108850, 108850]);
+eq('SPayLater chia lẻ vẫn đủ gốc', [amt(B('spaylater', 1000000, 3)), prin(B('spaylater', 1000000, 3))], [[362833, 362833, 362834], 1000000]);
+eq('Thẻ nhóm 1: phí thu kỳ đầu', amt(B('tcb1fee', 12000000, 6)), [2648000, 2000000, 2000000, 2000000, 2000000, 2000000]);
+eq('Thẻ: phí tối thiểu 150k', [amt(B('tcb1fee', 3000000, 3)), feeSum(B('tcb1fee', 3000000, 3))], [[1150000, 1000000, 1000000], 150000]);
+eq('Thẻ 1 kỳ không phí', amt(B('tcb1fee', 3000000, 1)), [3000000]);
+eq('Thẻ nhóm 2 trả lãi', amt(B('tcb2rate', 12000000, 12)).slice(0, 2), [1300000, 1300000]);
+// Ba ảnh chụp SEasy: vay 2.000.000 ngày 30/11/2026, kỳ đầu 1/1/2027
+const sz = (n, rate) => C.buildItems(F('seasy'), 2000000, n, '2027-01', rate, { date: '2026-11-30', dueDay: 1 });
+[[3, 3.67, 740159, 225193], [6, 3.3, 399301, 399302], [9, 3.22, 286625, 583542]].forEach(([n, rate, pay, fee]) => {
+  eq(`SEasy ${n} kỳ đúng ảnh`, [amt(sz(n, rate))[0], feeSum(sz(n, rate)), C.sum(amt(sz(n, rate))), prin(sz(n, rate))], [pay, fee, 2000000 + fee, 2000000]);
+  eq(`SEasy ${n} kỳ là 65%/năm`, Math.round(C.trueRate(rate, n) * 12e6) / 1e4, 65);
+  eq(`SEasy ${n} kỳ, biểu phí sẵn`, C.rateOf(F('seasy'), n), rate);
+});
+eq('SEasy 12 kỳ là 65%/năm', Math.round(C.trueRate(3.22, 12) * 12e6) / 1e4, 65);
+eq('SEasy các kỳ bằng nhau', new Set(amt(sz(9, 3.22)).slice(0, 8)).size, 1);
+eq('SEasy thiếu ngày vẫn tính được', amt(C.buildItems(F('seasy'), 2000000, 3, '2027-01', 3.67))[0], 740159);
+eq('SEasy lãi thấp hơn thì tính ra đúng lãi quy đổi', Math.round((C.sum(amt(C.buildItems(F('seasy'), 100000000, 6, '2027-01', 2.5))) / 1e8 - 1) / 6 * 1e4) / 100, 2.5);
+const em = C.buildItems({ type: 'emi', rates: {} }, 10000000, 6, '2026-12', 3.22);
+eq('trả đều dư nợ', [new Set(amt(em).slice(0, 5)).size, amt(em)[0], prin(em), em[0].fee], [1, Math.round(10000000 * 0.0322 / (1 - Math.pow(1.0322, -6))), 10000000, 322000]);
+const oz = C.defaults(); delete oz.easySet;
+oz.srcs[4].fees = { type: 'emi', rates: { 1: 3.22, 3: 3.22, 6: 3.4, 9: 3.22, 12: 3.22 } };
+eq('sửa SEasy cũ một lần, giữ % tự sửa', [C.fixSeasy(oz), C.fixSeasy(oz), oz.srcs.find(x => x.name === 'SEasy').fees], [true, false, { type: 'daily', rates: { 3: 3.67, 6: 3.4, 9: 3.22, 12: 3.22 } }]);
+const rd = C.buildItems({ type: 'reduce', rates: {} }, 12000000, 3, '2026-12', 2);
+eq('gốc đều lãi giảm dần', amt(rd), [4240000, 4160000, 4080000]);
+eq('lãi 0 thì chia đều như cũ', amt(C.buildItems(F('spaylater'), 1000000, 3, '2026-12', 0)), [333000, 333000, 334000]);
+eq('đọc %', [C.parseRate('2,95'), C.parseRate('2.95%'), C.parseRate(''), C.parseRate('abc'), C.parseRate('25')], [2.95, 2.95, 0, NaN, NaN]);
+eq('đọc biểu phí', [C.parseRates('3: 1,08; 6:0.9'), C.parseRates('3 1'), C.parseRates('')], [{ 3: 1.08, 6: 0.9 }, null, null]);
+eq('ghi biểu phí', C.formatRates({ 6: 0.9, 3: 1.08 }), '3: 1,08; 6: 0,9');
+const fs2 = C.defaults();
+fs2.debts = [{ id: 'd1', name: 'x', items: em, rate: 3.22 }];
+eq('nhập lại giữ phí', C.cleanState(JSON.parse(JSON.stringify(fs2))), fs2);
+const ofe = C.cleanState(Object.assign({}, om, { srcs: om.srcs.map(x => Object.assign({}, x)) }));
+C.addBillingRules(ofe);
+eq('nâng cấp phí một lần', [C.addFees(ofe), C.addFees(ofe), ofe.srcs.map(x => (x.fees || {}).type || '')], [true, false, ['', 'flat', 'daily', 'upfront']]);
+throws('chặn biểu phí lạ', () => { const x = JSON.parse(JSON.stringify(fs2)); x.srcs[3].fees.rates['<b>'] = 1; C.cleanState(x); });
+throws('chặn % quá lớn', () => { const x = JSON.parse(JSON.stringify(fs2)); x.srcs[3].fees.rates['3'] = 99; C.cleanState(x); });
+
 const bad = results.filter(x => !x[0]);
 document.getElementById('out').textContent = `${results.length - bad.length}/${results.length} đạt\n` +
   bad.map(x => `SAI ${x[1]}: ra ${JSON.stringify(x[2])}, cần ${JSON.stringify(x[3])}`).join('\n');

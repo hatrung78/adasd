@@ -44,12 +44,183 @@
     return items;
   }
 
+  const onDay = (ym, day) => `${ym}-${pad(Math.min(day, daysInMonth(ym)))}`;
+  const dayNumber = iso => { const [y, m, d] = iso.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400000); };
+  const daysBetween = (from, to) => dayNumber(to) - dayNumber(from);
+  const addDays = (iso, n) => new Date((dayNumber(iso) + n) * 86400000).toISOString().slice(0, 10);
+
+  /* ---------- Ngày phải trả của khoản mua trả sau ----------
+     cycle: mua tới hết ngày kiểm kê thì thuộc kỳ này, sau đó thuộc kỳ sau. Hạn trả nằm ở tháng sau ngày kiểm kê
+            (hoặc cùng tháng nếu hạn trả lớn hơn ngày kiểm kê). Tháng thiếu ngày thì lấy ngày cuối tháng.
+     same:  trả đúng ngày đó của tháng sau. Vay ngày 29-31 thì dời sang ngày 1 (SEasy: vay 30/11 trả 1/1). */
+  function firstDue(src, dateISO) {
+    const ym = monthOf(dateISO);
+    if (src.rule === 'same') {
+      const d = Number(dateISO.slice(8));
+      return d > 28 ? { month: addMonths(ym, 2), dueDay: 1 } : { month: addMonths(ym, 1), dueDay: d };
+    }
+    if (src.rule === 'cycle') {
+      const base = dateISO <= onDay(ym, src.stmtDay) ? ym : addMonths(ym, 1);
+      return { month: src.dueDay > src.stmtDay ? base : addMonths(base, 1), dueDay: src.dueDay };
+    }
+    return { month: addMonths(ym, 1), dueDay: src.dueDay || 0 };
+  }
+  const firstDueDate = (src, dateISO) => { const d = firstDue(src, dateISO); return d.dueDay ? onDay(d.month, d.dueDay) : null; };
+  // Kỳ kiểm kê đang chứa một ngày: sau ngày kiểm kê trước tới hết ngày kiểm kê này.
+  function cycleOf(src, dateISO) {
+    const ym = monthOf(dateISO), end = dateISO <= onDay(ym, src.stmtDay) ? ym : addMonths(ym, 1);
+    return { from: addDays(onDay(addMonths(end, -1), src.stmtDay), 1), to: onDay(end, src.stmtDay) };
+  }
+
+  /* ---------- Lãi, phí trả góp ----------
+     rates: số kỳ -> % mỗi tháng.
+     flat    phí mỗi kỳ = gốc ban đầu x %, gốc chia đều (SPayLater; lãi trả góp thẻ)
+     upfront tổng phí = gốc x % x số kỳ, thu hết ở kỳ đầu, có mức tối thiểu (phí trả góp thẻ)
+     emi     trả đều mỗi kỳ, lãi tính trên dư nợ còn lại
+     reduce  gốc chia đều, lãi tính trên dư nợ còn lại nên số trả giảm dần
+     daily   SEasy: % là lãi quy đổi trên số vay ban đầu (con số app hiện ra). Lãi thật tính theo từng ngày trên dư nợ,
+             mỗi kỳ trả bằng nhau, kỳ cuối gánh phần lệch. when = { date, dueDay } để đếm số ngày. */
+  const payOf = (amount, r, n) => (r ? amount * r / (1 - Math.pow(1 + r, -n)) : amount / n);
+  // Lãi quy đổi % mỗi tháng -> lãi thật mỗi tháng. Lãi năm thường là số tròn (65%) nên ưu tiên số tròn nếu khớp 2 chữ số lẻ.
+  function trueRate(rate, n) {
+    const flat = r => (payOf(1, r, n) * n - 1) / n * 100;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (flat(mid) < rate) lo = mid; else hi = mid; }
+    const round = Math.round(lo * 1200) / 1200;
+    return flat(round).toFixed(2) === rate.toFixed(2) ? round : lo;
+  }
+  function dailyItems(amount, n, firstMonth, rate, when) {
+    const r = trueRate(rate, n), pay = Math.ceil(payOf(amount, r, n) - 1e-6), known = when && when.date && when.dueDay;
+    let bal = amount, prev = known ? when.date : '';
+    return Array.from({ length: n }, (_, k) => {
+      const month = addMonths(firstMonth, k), due = known ? onDay(month, when.dueDay) : '';
+      const fee = Math.round(known ? bal * r * 12 / 365 * Math.max(0, daysBetween(prev, due)) : bal * r);
+      const principal = k === n - 1 ? bal : pay - fee;
+      bal -= principal; prev = due;
+      return { month, amount: principal + fee, paid: false, ...(fee ? { fee } : {}) };
+    });
+  }
+  function buildItems(fees, amount, n, firstMonth, rate, when) {
+    if (!rate) return splitInstallments(amount, n, firstMonth);
+    if (fees && fees.type === 'daily') return dailyItems(amount, n, firstMonth, rate, when);
+    const r = rate / 100, type = fees ? fees.type : 'flat', each = Math.round(amount / n);
+    const annuity = amount * r / (1 - Math.pow(1 + r, -n));
+    const upfront = Math.max(n > 1 && fees && fees.min ? fees.min : 0, Math.round(amount * r * n));
+    let bal = amount;
+    return Array.from({ length: n }, (_, k) => {
+      const last = k === n - 1;
+      const interest = Math.round(bal * r);
+      const fee = type === 'upfront' ? (k ? 0 : upfront) : type === 'flat' ? Math.round(amount * r) : interest;
+      const principal = last ? bal : type === 'emi' ? Math.round(annuity) - interest : each;
+      bal -= principal;
+      return { month: addMonths(firstMonth, k), amount: principal + fee, paid: false, ...(fee ? { fee } : {}) };
+    });
+  }
+  const rateOf = (fees, n) => (fees && fees.rates[n] !== undefined ? fees.rates[n] : 0);
+  // "2,95" hay "2.95" -> 2.95; ngoài 0-20 thì NaN
+  function parseRate(text) {
+    const s = String(text).trim().replace('%', '').replace(',', '.');
+    if (!s) return 0;
+    const v = /^\d{1,2}(\.\d{1,4})?$/.test(s) ? Number(s) : NaN;
+    return v >= 0 && v <= 20 ? v : NaN;
+  }
+  const formatRate = v => String(v || 0).replace('.', ',');
+  // "3: 1,08; 6: 0,9" -> { 3: 1.08, 6: 0.9 }; sai thì null
+  function parseRates(text) {
+    const out = {};
+    for (const part of String(text).split(/[;\n]/).map(x => x.trim()).filter(Boolean)) {
+      const m = part.match(/^(\d{1,2})\s*[:=]\s*(.+)$/), v = m ? parseRate(m[2]) : NaN;
+      if (!m || Number(m[1]) < 1 || Number(m[1]) > 60 || Number.isNaN(v)) return null;
+      out[Number(m[1])] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  const formatRates = rates => Object.keys(rates).map(Number).sort((a, b) => a - b).map(n => `${n}: ${formatRate(rates[n])}`).join('; ');
+
+  // Biểu phí tra ngày 30/11/2026. Đổi được trong Cài đặt > Nguồn tiền.
+  const TCB = [3, 6, 9, 12, 18, 24, 36, 48], zip = list => Object.assign({ 1: 0 }, Object.fromEntries(TCB.map((n, i) => [n, list[i]])));
+  const PRESETS = {
+    spaylater: { name: 'SPayLater', fees: { type: 'flat', rates: { 1: 0, 2: 2.95, 3: 2.95, 6: 2.95, 12: 2.95 } } },
+    seasy: { name: 'SEasy (65%/năm)', fees: { type: 'daily', rates: { 3: 3.67, 6: 3.3, 9: 3.22, 12: 3.22 } } },
+    tcb1fee: { name: 'Techcombank nhóm 1, trả phí một lần', fees: { type: 'upfront', rates: zip([1.08, 0.9, 0.85, 0.7, 0.74, 0.75, 0.77, 0.78]), min: 150000 } },
+    tcb1rate: { name: 'Techcombank nhóm 1, trả lãi hằng tháng', fees: { type: 'flat', rates: zip([1.94, 1.73, 1.73, 1.62, 1.67, 1.67, 1.67, 1.67]) } },
+    tcb2fee: { name: 'Techcombank nhóm 2, trả phí một lần', fees: { type: 'upfront', rates: zip([1.31, 1.25, 1.25, 1.26, 1.37, 1.37, 1.37, 1.38]), min: 150000 } },
+    tcb2rate: { name: 'Techcombank nhóm 2, trả lãi hằng tháng', fees: { type: 'flat', rates: zip([2.69, 2.52, 2.52, 2.5, 2.53, 2.53, 2.53, 2.53]) } }
+  };
+  const copyFees = key => JSON.parse(JSON.stringify(PRESETS[key].fees));
+  // Đặt sẵn biểu phí cho dữ liệu cũ. Chạy một lần, không đụng tới khoản đã ghi.
+  function addFees(state) {
+    if (state.feesSet) return false;
+    state.srcs.forEach(s => {
+      const n = plain(s.name).replace(/\s/g, ''), key = { spaylater: 'spaylater', seasy: 'seasy', thetindung: 'tcb1fee' }[n];
+      if (s.later && !s.fees && key) s.fees = copyFees(key);
+    });
+    state.feesSet = true;
+    return true;
+  }
+  // Bản trước hiểu nhầm % của SEasy là lãi trên dư nợ. Đổi cách tính một lần, giữ những % đã tự sửa.
+  function fixSeasy(state) {
+    if (state.easySet) return false;
+    const now = PRESETS.seasy.fees;
+    state.srcs.forEach(s => {
+      if (plain(s.name).replace(/\s/g, '') !== 'seasy' || !s.fees || s.fees.type !== 'emi') return;
+      const kept = Object.keys(s.fees.rates).filter(n => s.fees.rates[n] !== 3.22).map(n => [n, s.fees.rates[n]]);
+      s.fees = { type: 'daily', rates: Object.assign({}, now.rates, Object.fromEntries(kept)) };
+    });
+    state.easySet = true;
+    return true;
+  }
+
+  const autoDebtIds = state => new Set(state.expenses.map(e => e.debtId).filter(Boolean));
+  // Gom các kỳ của khoản mua trả sau thành hóa đơn theo nguồn tiền và ngày hạn, gồm cả hóa đơn đã trả.
+  function bills(state) {
+    const map = new Map();
+    state.expenses.forEach(e => {
+      const debt = e.debtId && state.debts.find(d => d.id === e.debtId);
+      const src = debt && state.srcs.find(s => s.id === e.src);
+      if (!src) return;
+      debt.items.forEach(item => {
+        const date = dueDate(debt, item), key = `${src.id}|${date || item.month}`;
+        if (!map.has(key)) map.set(key, { key, src: src.id, name: src.name, date, month: item.month, total: 0, left: 0, refs: [] });
+        const b = map.get(key);
+        b.total += item.amount; b.left += item.paid ? 0 : item.amount; b.refs.push(item);
+      });
+    });
+    return [...map.values()].map(b => Object.assign(b, { paid: b.refs.every(i => i.paid), done: b.refs.filter(i => i.paid).length }))
+      .sort((a, b) => (a.date || a.month + '-31').localeCompare(b.date || b.month + '-31') || a.name.localeCompare(b.name));
+  }
+  const billOverdue = (b, todayISO) => !b.paid && (b.date ? b.date < todayISO : b.month < monthOf(todayISO));
+
+  // Dữ liệu cũ chưa có quy tắc: đặt sẵn cho SPayLater, SEasy và thêm Thẻ tín dụng. Chạy một lần.
+  function addBillingRules(state) {
+    if (state.rulesSet) return false;
+    state.srcs.forEach(s => {
+      const n = plain(s.name).replace(/\s/g, '');
+      if (!s.later || s.rule) return;
+      if (n === 'spaylater') Object.assign(s, { dueDay: 10, rule: 'cycle', stmtDay: 24 });
+      if (n === 'seasy') { s.rule = 'same'; delete s.dueDay; }
+    });
+    if (!state.srcs.some(s => plain(s.name).replace(/\s/g, '') === 'thetindung') && !state.srcs.some(s => s.id === 's6')) state.srcs.push({ id: 's6', name: 'Thẻ tín dụng', later: true, dueDay: 5, rule: 'cycle', stmtDay: 20 });
+    state.rulesSet = true;
+    return true;
+  }
+
+  const expensesIn = (state, ym) => state.expenses.filter(e => monthOf(e.date) === ym);
+
+  // Ngày hạn của một kỳ nợ; null nếu khoản nợ không đặt ngày.
+  const dueDate = (debt, item) => (debt.dueDay ? onDay(item.month, debt.dueDay) : null);
+  function isOverdue(debt, item, todayISO) {
+    if (item.paid) return false;
+    const d = dueDate(debt, item);
+    return d ? d < todayISO : item.month < monthOf(todayISO);
+  }
+
   function dueIn(state, ym) {
     const out = [];
     state.debts.forEach(debt => debt.items.forEach((item, index) => {
-      if (item.month === ym) out.push({ debt, item, index });
+      if (item.month === ym) out.push({ debt, item, index, date: dueDate(debt, item) });
     }));
-    return out;
+    return out.sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
   }
 
   const isLater = (state, srcId) => {
@@ -59,7 +230,7 @@
 
   function summary(state, ym, todayISO) {
     const plan = state.months[ym] || null;
-    const expenses = state.expenses.filter(e => monthOf(e.date) === ym);
+    const expenses = expensesIn(state, ym);
     const cash = expenses.filter(e => !isLater(state, e.src));
     const income = plan ? sum(plan.incomes.map(i => i.amount)) : 0;
     const saving = plan ? plan.saving : 0;
@@ -88,7 +259,7 @@
   }
 
   function byCategory(state, ym) {
-    const expenses = state.expenses.filter(e => monthOf(e.date) === ym);
+    const expenses = expensesIn(state, ym);
     return state.cats.map(cat => {
       const spent = sum(expenses.filter(e => e.cat === cat.id).map(e => e.amount));
       return { cat, spent, limit: cat.limit || 0, ratio: cat.limit ? spent / cat.limit : 0 };
@@ -96,7 +267,7 @@
   }
 
   function byNeed(state, ym) {
-    const expenses = state.expenses.filter(e => monthOf(e.date) === ym);
+    const expenses = expensesIn(state, ym);
     const pick = need => sum(expenses.filter(e => e.need === need).map(e => e.amount));
     return { can: pick('can'), muon: pick('muon') };
   }
@@ -105,7 +276,7 @@
     const out = [];
     for (let i = count - 1; i >= 0; i--) {
       const month = addMonths(ym, -i);
-      out.push({ month, total: sum(state.expenses.filter(e => monthOf(e.date) === month).map(e => e.amount)) });
+      out.push({ month, total: sum(expensesIn(state, month).map(e => e.amount)) });
     }
     return out;
   }
@@ -113,7 +284,38 @@
   function debtTotals(debt) {
     const total = sum(debt.items.map(i => i.amount));
     const paid = sum(debt.items.filter(i => i.paid).map(i => i.amount));
-    return { total, paid, left: total - paid };
+    return { total, paid, left: total - paid, fee: sum(debt.items.map(i => i.fee || 0)) };
+  }
+
+  // Chữ thường, bỏ dấu, để tìm "ca phe" ra "Cà phê".
+  const plain = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+
+  function dayTotals(state, ym) {
+    const out = {};
+    expensesIn(state, ym).forEach(e => { out[e.date] = (out[e.date] || 0) + e.amount; });
+    return out;
+  }
+
+  // So tổng chi tới hôm nay với cùng số ngày của tháng trước. Trả null khi tháng trước chưa ghi gì.
+  function vsLastMonth(state, todayISO) {
+    const ym = monthOf(todayISO), day = Number(todayISO.slice(8)), prev = addMonths(ym, -1);
+    const upTo = (m, d) => sum(expensesIn(state, m).filter(e => Number(e.date.slice(8)) <= d).map(e => e.amount));
+    if (!expensesIn(state, prev).length) return null;
+    return { now: upTo(ym, day), before: upTo(prev, day) };
+  }
+
+  // Khoản cố định đã tới ngày trong tháng này mà chưa ghi hay bỏ qua.
+  function recursDue(state, todayISO) {
+    const ym = monthOf(todayISO);
+    return state.recurs.filter(x => x.done < ym && onDay(ym, x.day) <= todayISO).map(x => ({ recur: x, date: onDay(ym, x.day) })).sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function goalInfo(goal, ym) {
+    const saved = sum(goal.log.map(x => x.amount));
+    const left = Math.max(0, goal.target - saved);
+    const idx = m => Number(m.slice(0, 4)) * 12 + Number(m.slice(5));
+    const months = goal.deadline ? Math.max(0, idx(goal.deadline) - idx(ym) + 1) : 0;
+    return { saved, left, months, perMonth: months ? Math.ceil(left / months / 1000) * 1000 : 0, thisMonth: sum(goal.log.filter(x => monthOf(x.date) === ym).map(x => x.amount)) };
   }
 
   // Kiểm tra và làm sạch file sao lưu trước khi nhập. Sai cấu trúc thì ném lỗi.
@@ -135,13 +337,28 @@
       return items;
     };
 
+    const isDay = v => Number.isInteger(v) && v >= 1 && v <= 31;
+    const day = v => (v === undefined || v === null ? {} : isDay(v) ? { dueDay: v } : fail('ngày đến hạn'));
+
+    const rule = s => (s.rule === 'same' ? { rule: 'same' } : s.rule === 'cycle' ? (isDay(s.stmtDay) && isDay(s.dueDay) ? { rule: 'cycle', stmtDay: s.stmtDay } : fail('ngày kiểm kê')) : {});
+
+    const isRate = v => typeof v === 'number' && v >= 0 && v <= 20;
+    const cleanFees = x => {
+      if (!x) return {};
+      if (!['flat', 'upfront', 'emi', 'reduce', 'daily'].includes(x.type) || !x.rates || typeof x.rates !== 'object') fail('cách tính phí');
+      const rates = {};
+      Object.keys(x.rates).forEach(n => { if (!/^([1-9]|[1-5]\d|60)$/.test(n) || !isRate(x.rates[n])) fail('biểu phí'); rates[n] = x.rates[n]; });
+      return { fees: { type: x.type, rates, ...(x.min ? { min: money(x.min, 'phí tối thiểu') } : {}) } };
+    };
+
     if (!raw || typeof raw !== 'object' || raw.v !== 1) fail('không nhận ra phiên bản');
     const cats = unique(list(raw.cats, 'danh mục').map(c => ({ id: id(c.id, 'danh mục'), name: str(c.name, 'tên danh mục'), limit: money(c.limit || 0, 'hạn mức') })), 'danh mục');
-    const srcs = unique(list(raw.srcs, 'nguồn tiền').map(s => ({ id: id(s.id, 'nguồn tiền'), name: str(s.name, 'tên nguồn tiền'), later: Boolean(s.later) })), 'nguồn tiền');
+    const srcs = unique(list(raw.srcs, 'nguồn tiền').map(s => ({ id: id(s.id, 'nguồn tiền'), name: str(s.name, 'tên nguồn tiền'), later: Boolean(s.later), ...day(s.dueDay), ...rule(s), ...cleanFees(s.fees) })), 'nguồn tiền');
     if (!cats.length || !srcs.length) fail('cần ít nhất một danh mục và một nguồn tiền');
     const debts = unique(list(raw.debts, 'khoản nợ').map(d => ({
-      id: id(d.id, 'khoản nợ'), name: str(d.name, 'tên khoản nợ'),
-      items: list(d.items, 'kỳ trả').map(i => ({ month: month(i.month, 'kỳ trả'), amount: money(i.amount, 'kỳ trả'), paid: Boolean(i.paid) }))
+      id: id(d.id, 'khoản nợ'), name: str(d.name, 'tên khoản nợ'), ...day(d.dueDay),
+      items: list(d.items, 'kỳ trả').map(i => ({ month: month(i.month, 'kỳ trả'), amount: money(i.amount, 'kỳ trả'), paid: Boolean(i.paid), ...(i.fee ? { fee: Math.min(money(i.fee, 'phí kỳ trả'), i.amount) } : {}) })),
+      ...(d.rate ? { rate: isRate(d.rate) ? d.rate : fail('lãi khoản nợ') } : {})
     })), 'khoản nợ');
     const months = {};
     Object.keys(raw.months && typeof raw.months === 'object' ? raw.months : fail('thiếu kế hoạch tháng')).forEach(k => {
@@ -158,7 +375,22 @@
       if (e.debtId && debts.some(d => d.id === e.debtId)) out.debtId = e.debtId;
       return out;
     }), 'chi tiêu');
-    return { v: 1, cats, srcs, months, expenses, debts };
+    // Phần thêm sau, file sao lưu cũ có thể chưa có.
+    const opt = (v, name) => (v === undefined ? [] : list(v, name));
+    const goals = unique(opt(raw.goals, 'quỹ').map(g => ({
+      id: id(g.id, 'quỹ'), log: list(g.log, 'góp quỹ').map(x => ({ date: date(x.date), amount: Number.isSafeInteger(x.amount) ? x.amount : fail('số tiền ở quỹ') })),
+      name: str(g.name, 'tên quỹ'), target: money(g.target, 'quỹ') || fail('số tiền quỹ'), deadline: g.deadline ? month(g.deadline, 'quỹ') : ''
+    })), 'quỹ');
+    const recurs = unique(opt(raw.recurs, 'khoản cố định').map(x => ({
+      id: id(x.id, 'khoản cố định'), name: str(x.name, 'tên khoản cố định'), amount: money(x.amount, 'khoản cố định'),
+      cat: cats.some(c => c.id === x.cat) ? x.cat : fail('khoản cố định có danh mục lạ'), src: srcs.some(s => s.id === x.src) ? x.src : fail('khoản cố định có nguồn tiền lạ'),
+      need: x.need === 'muon' ? 'muon' : 'can', day: isDay(x.day) ? x.day : fail('ngày khoản cố định'), done: month(x.done, 'khoản cố định')
+    })), 'khoản cố định');
+    const out = { v: 1, cats, srcs, months, expenses, debts, goals, recurs };
+    if (raw.rulesSet) out.rulesSet = true;
+    if (raw.feesSet) out.feesSet = true;
+    if (raw.easySet) out.easySet = true;
+    return out;
   }
 
   function defaults() {
@@ -167,11 +399,12 @@
       cats: ['Ăn uống', 'Đi lại', 'Hóa đơn', 'Mua sắm', 'Giải trí', 'Sức khỏe', 'Gia đình', 'Khác'].map((name, i) => ({ id: 'c' + (i + 1), name, limit: 0 })),
       srcs: [
         { id: 's1', name: 'Tiền mặt', later: false }, { id: 's2', name: 'Chuyển khoản', later: false },
-        { id: 's3', name: 'Thẻ', later: false }, { id: 's4', name: 'SPayLater', later: true }, { id: 's5', name: 'SEasy', later: true }
+        { id: 's3', name: 'Thẻ', later: false }, { id: 's4', name: 'SPayLater', later: true, dueDay: 10, rule: 'cycle', stmtDay: 24, fees: copyFees('spaylater') }, { id: 's5', name: 'SEasy', later: true, rule: 'same', fees: copyFees('seasy') },
+        { id: 's6', name: 'Thẻ tín dụng', later: true, dueDay: 5, rule: 'cycle', stmtDay: 20, fees: copyFees('tcb1fee') }
       ],
-      months: {}, expenses: [], debts: []
+      months: {}, expenses: [], debts: [], goals: [], recurs: [], rulesSet: true, feesSet: true, easySet: true
     };
   }
 
-  root.Calc = { toISO, monthOf, addMonths, daysInMonth, parseMoney, splitInstallments, dueIn, isLater, summary, byCategory, byNeed, lastMonths, debtTotals, cleanState, defaults, sum };
+  root.Calc = { toISO, monthOf, addMonths, daysInMonth, parseMoney, splitInstallments, dueIn, isLater, summary, byCategory, byNeed, lastMonths, debtTotals, cleanState, defaults, sum, expensesIn, dueDate, isOverdue, daysBetween, plain, dayTotals, vsLastMonth, recursDue, goalInfo, onDay, addDays, firstDue, firstDueDate, cycleOf, autoDebtIds, bills, billOverdue, addBillingRules, buildItems, rateOf, parseRate, formatRate, parseRates, formatRates, PRESETS, addFees, fixSeasy, trueRate };
 })(globalThis);
