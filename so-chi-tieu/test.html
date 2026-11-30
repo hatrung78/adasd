@@ -158,6 +158,46 @@ eq('SEasy 12 kỳ là 65%/năm', Math.round(C.trueRate(3.22, 12) * 12e6) / 1e4, 
 eq('SEasy các kỳ bằng nhau', new Set(amt(sz(9, 3.22)).slice(0, 8)).size, 1);
 eq('SEasy thiếu ngày vẫn tính được', amt(C.buildItems(F('seasy'), 2000000, 3, '2027-01', 3.67))[0], 740159);
 eq('SEasy lãi thấp hơn thì tính ra đúng lãi quy đổi', Math.round((C.sum(amt(C.buildItems(F('seasy'), 100000000, 6, '2027-01', 2.5))) / 1e8 - 1) / 6 * 1e4) / 100, 2.5);
+// Bốn ảnh chụp SPayLater: 2.710.160, phí 79.950 mỗi kỳ
+[[2, 1435030, 2870060], [3, 983337, 2950010], [6, 531643, 3189860], [12, 305797, 3669560]].forEach(([n, pay, total]) => {
+  const x = B('spaylater', 2710160, n);
+  eq(`SPayLater ${n} kỳ đúng ảnh`, [amt(x)[0], x[0].fee, C.sum(amt(x))], [pay, 79950, total]);
+});
+const of2 = C.defaults(); of2.easySet = true; of2.srcs[4].fees = { type: 'flat', rates: { 3: 3.67 } };
+C.fixSeasy(of2); eq('SEasy để nhầm kiểu phí cũng được sửa', of2.srcs[4].fees.type, 'daily');
+const ds = C.defaults(); ds.debts = [{ id: 'd1', name: 'x', items: [{ month: '2027-01', amount: 5000, paid: false }], src: 's5', date: '2026-11-30' }];
+eq('giữ nguồn và ngày vay', C.cleanState(JSON.parse(JSON.stringify(ds))), ds);
+ds.debts[0].src = 'mất'; eq('bỏ nguồn không còn', C.cleanState(JSON.parse(JSON.stringify(ds))).debts[0].src, undefined);
+// Đã thanh toán, dọn sau 1 ngày
+const T0 = 1800000000000, H = 3600000, st = C.defaults();
+st.months['2027-01'] = { incomes: [{ name: 'L', amount: 5000000 }], saving: 0 };
+st.debts = [{ id: 'd1', name: 'x', items: [{ month: '2027-01', amount: 1000000, paid: true }] }, { id: 'd2', name: 'y', items: [{ month: '2027-01', amount: 500000, paid: true }, { month: '2027-02', amount: 500000, paid: false }] }];
+eq('trả hết mới sang Đã thanh toán', [C.settle(st, T0), st.debts.map(d => d.doneAt || 0)], [{ fresh: ['d1'], changed: true }, [T0, 0]]);
+eq('chạy lại không đổi gì', C.settle(st, T0 + H), { fresh: [], changed: false });
+eq('giờ còn lại', [C.hoursLeft(st.debts[0], T0), C.hoursLeft(st.debts[0], T0 + 23.5 * H), C.hoursLeft(st.debts[0], T0 + 30 * H)], [24, 1, 0]);
+C.settle(st, T0 + 24 * H - 1); eq('chưa đủ 1 ngày thì còn', st.debts[0].gone, undefined);
+const bud = C.summary(st, '2027-01', '2027-01-05').budget;
+C.settle(st, T0 + 24 * H); eq('đủ 1 ngày thì ẩn', st.debts[0].gone, true);
+eq('ẩn rồi ngân sách không đổi', [C.summary(st, '2027-01', '2027-01-05').budget, bud], [3500000, 3500000]);
+eq('nhập lại giữ trạng thái', C.cleanState(JSON.parse(JSON.stringify(st))), st);
+st.debts[0].items[0].paid = false; C.settle(st, T0 + 25 * H); eq('bỏ tích thì thành nợ lại', [st.debts[0].doneAt, st.debts[0].gone], [undefined, undefined]);
+st.debts[0].items[0].paid = true; C.settle(st, T0); C.settle(st, T0 - 50 * H); eq('đồng hồ bị lùi thì tính lại từ bây giờ', st.debts[0].doneAt, T0 - 50 * H);
+const sb = JSON.parse(JSON.stringify(bl)); sb.debts.forEach(d => { if (d.id === 'd1') d.doneAt = T0; });
+eq('hóa đơn chỉ ẩn khi mọi khoản trong đó đã xong', C.bills(sb).map(b => b.settled), [false, false, false, false]);
+sb.debts.forEach(d => { d.doneAt = T0; }); eq('hóa đơn xong hết', C.bills(sb).every(b => b.settled), true);
+// Lưu vết
+const hi = { month: '2027-01', amount: 100, paid: false };
+C.setPaid(hi, true, T0); C.setPaid(hi, true, T0 + 5); eq('ghi lúc tích lần đầu', [hi.paid, hi.paidAt], [true, T0]);
+C.setPaid(hi, false, T0 + 9); eq('bỏ tích thì bỏ ngày', hi, { month: '2027-01', amount: 100, paid: false });
+const hs = C.defaults(), day = (y, m, d) => new Date(y, m - 1, d, 12).getTime();
+hs.debts = [{ id: 'd1', name: 'a', items: [{ month: '2026-11', amount: 1100, paid: true, paidAt: day(2026, 11, 5), fee: 100 }], doneAt: day(2026, 11, 5), gone: true },
+  { id: 'd2', name: 'b', items: [{ month: '2026-12', amount: 2000, paid: true }], doneAt: day(2026, 12, 1), gone: true },
+  { id: 'd3', name: 'c', items: [{ month: '2026-12', amount: 500, paid: true }], doneAt: day(2026, 12, 2) },
+  { id: 'd4', name: 'd', items: [{ month: '2026-11', amount: 300, paid: true, fee: 30 }], doneAt: day(2026, 11, 20), gone: true }];
+const hp = C.paidHistory(hs);
+eq('lịch sử gom theo tháng, mới trước', hp.months.map(m => [m.month, m.total, m.fee, m.list.map(x => x.debt.id)]), [['2026-12', 2000, 0, ['d2']], ['2026-11', 1400, 130, ['d4', 'd1']]]);
+eq('lịch sử tổng, bỏ khoản còn sửa được', [hp.count, hp.total, hp.fee], [3, 3400, 130]);
+eq('nhập lại giữ ngày tích', C.cleanState(JSON.parse(JSON.stringify(hs))), hs);
 const em = C.buildItems({ type: 'emi', rates: {} }, 10000000, 6, '2026-12', 3.22);
 eq('trả đều dư nợ', [new Set(amt(em).slice(0, 5)).size, amt(em)[0], prin(em), em[0].fee], [1, Math.round(10000000 * 0.0322 / (1 - Math.pow(1.0322, -6))), 10000000, 322000]);
 const oz = C.defaults(); delete oz.easySet;

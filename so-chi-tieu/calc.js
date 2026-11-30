@@ -160,14 +160,14 @@
   }
   // Bản trước hiểu nhầm % của SEasy là lãi trên dư nợ. Đổi cách tính một lần, giữ những % đã tự sửa.
   function fixSeasy(state) {
-    if (state.easySet) return false;
+    if (state.easySet === 2) return false;
     const now = PRESETS.seasy.fees;
     state.srcs.forEach(s => {
-      if (plain(s.name).replace(/\s/g, '') !== 'seasy' || !s.fees || s.fees.type !== 'emi') return;
+      if (plain(s.name).replace(/\s/g, '') !== 'seasy' || !s.fees || s.fees.type === 'daily') return;
       const kept = Object.keys(s.fees.rates).filter(n => s.fees.rates[n] !== 3.22).map(n => [n, s.fees.rates[n]]);
       s.fees = { type: 'daily', rates: Object.assign({}, now.rates, Object.fromEntries(kept)) };
     });
-    state.easySet = true;
+    state.easySet = 2;
     return true;
   }
 
@@ -181,14 +181,48 @@
       if (!src) return;
       debt.items.forEach(item => {
         const date = dueDate(debt, item), key = `${src.id}|${date || item.month}`;
-        if (!map.has(key)) map.set(key, { key, src: src.id, name: src.name, date, month: item.month, total: 0, left: 0, refs: [] });
+        if (!map.has(key)) map.set(key, { key, src: src.id, name: src.name, date, month: item.month, total: 0, left: 0, refs: [], settled: true });
         const b = map.get(key);
         b.total += item.amount; b.left += item.paid ? 0 : item.amount; b.refs.push(item);
+        if (!debt.doneAt) b.settled = false;
       });
     });
     return [...map.values()].map(b => Object.assign(b, { paid: b.refs.every(i => i.paid), done: b.refs.filter(i => i.paid).length }))
       .sort((a, b) => (a.date || a.month + '-31').localeCompare(b.date || b.month + '-31') || a.name.localeCompare(b.name));
   }
+  /* Khoản trả xong nằm ở trang Đã thanh toán 1 ngày rồi ẩn hẳn (gone). Vẫn giữ trong dữ liệu vì ngân sách của tháng
+     phải trừ cả những kỳ đã trả. Bỏ tích một kỳ thì thành nợ bình thường. Trả về id các khoản vừa xong và có đổi gì không. */
+  const DAY = 86400000;
+  function settle(state, now) {
+    const fresh = [];
+    let changed = false;
+    state.debts.forEach(d => {
+      if (!d.items.length || d.items.some(i => !i.paid)) {
+        if (d.doneAt) { delete d.doneAt; delete d.gone; changed = true; }
+        return;
+      }
+      if (!d.doneAt || d.doneAt > now) { if (!d.doneAt) fresh.push(d.id); d.doneAt = now; changed = true; }
+      if (!d.gone && now - d.doneAt >= DAY) { d.gone = true; changed = true; }
+    });
+    return { fresh, changed };
+  }
+  // Đánh dấu một kỳ đã trả hay chưa, kèm lúc đánh dấu để lưu vết.
+  function setPaid(item, on, now) {
+    item.paid = on;
+    if (!on) delete item.paidAt; else if (!item.paidAt) item.paidAt = now;
+  }
+  // Lịch sử các khoản đã trả xong và đã ẩn: gom theo tháng trả xong, mới nhất trước.
+  function paidHistory(state) {
+    const done = state.debts.filter(d => d.gone).sort((a, b) => b.doneAt - a.doneAt), months = [];
+    done.forEach(d => {
+      const m = monthOf(toISO(new Date(d.doneAt))), t = debtTotals(d);
+      let g = months.find(x => x.month === m);
+      if (!g) months.push(g = { month: m, total: 0, fee: 0, list: [] });
+      g.total += t.total; g.fee += t.fee || 0; g.list.push({ debt: d, total: t.total, fee: t.fee || 0 });
+    });
+    return { months, count: done.length, total: sum(months.map(m => m.total)), fee: sum(months.map(m => m.fee)) };
+  }
+  const hoursLeft = (debt, now) => Math.max(0, Math.ceil((debt.doneAt + DAY - now) / 3600000));
   const billOverdue = (b, todayISO) => !b.paid && (b.date ? b.date < todayISO : b.month < monthOf(todayISO));
 
   // Dữ liệu cũ chưa có quy tắc: đặt sẵn cho SPayLater, SEasy và thêm Thẻ tín dụng. Chạy một lần.
@@ -357,8 +391,10 @@
     if (!cats.length || !srcs.length) fail('cần ít nhất một danh mục và một nguồn tiền');
     const debts = unique(list(raw.debts, 'khoản nợ').map(d => ({
       id: id(d.id, 'khoản nợ'), name: str(d.name, 'tên khoản nợ'), ...day(d.dueDay),
-      items: list(d.items, 'kỳ trả').map(i => ({ month: month(i.month, 'kỳ trả'), amount: money(i.amount, 'kỳ trả'), paid: Boolean(i.paid), ...(i.fee ? { fee: Math.min(money(i.fee, 'phí kỳ trả'), i.amount) } : {}) })),
-      ...(d.rate ? { rate: isRate(d.rate) ? d.rate : fail('lãi khoản nợ') } : {})
+      items: list(d.items, 'kỳ trả').map(i => ({ month: month(i.month, 'kỳ trả'), amount: money(i.amount, 'kỳ trả'), paid: Boolean(i.paid), ...(i.paid && Number.isSafeInteger(i.paidAt) && i.paidAt > 0 ? { paidAt: i.paidAt } : {}), ...(i.fee ? { fee: Math.min(money(i.fee, 'phí kỳ trả'), i.amount) } : {}) })),
+      ...(d.rate ? { rate: isRate(d.rate) ? d.rate : fail('lãi khoản nợ') } : {}),
+      ...(srcs.some(s => s.id === d.src) ? { src: d.src } : {}), ...(/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? { date: d.date } : {}),
+      ...(Number.isSafeInteger(d.doneAt) && d.doneAt > 0 ? { doneAt: d.doneAt, ...(d.gone === true ? { gone: true } : {}) } : {})
     })), 'khoản nợ');
     const months = {};
     Object.keys(raw.months && typeof raw.months === 'object' ? raw.months : fail('thiếu kế hoạch tháng')).forEach(k => {
@@ -389,7 +425,7 @@
     const out = { v: 1, cats, srcs, months, expenses, debts, goals, recurs };
     if (raw.rulesSet) out.rulesSet = true;
     if (raw.feesSet) out.feesSet = true;
-    if (raw.easySet) out.easySet = true;
+    if (raw.easySet) out.easySet = raw.easySet === 2 ? 2 : true;
     return out;
   }
 
@@ -402,9 +438,9 @@
         { id: 's3', name: 'Thẻ', later: false }, { id: 's4', name: 'SPayLater', later: true, dueDay: 10, rule: 'cycle', stmtDay: 24, fees: copyFees('spaylater') }, { id: 's5', name: 'SEasy', later: true, rule: 'same', fees: copyFees('seasy') },
         { id: 's6', name: 'Thẻ tín dụng', later: true, dueDay: 5, rule: 'cycle', stmtDay: 20, fees: copyFees('tcb1fee') }
       ],
-      months: {}, expenses: [], debts: [], goals: [], recurs: [], rulesSet: true, feesSet: true, easySet: true
+      months: {}, expenses: [], debts: [], goals: [], recurs: [], rulesSet: true, feesSet: true, easySet: 2
     };
   }
 
-  root.Calc = { toISO, monthOf, addMonths, daysInMonth, parseMoney, splitInstallments, dueIn, isLater, summary, byCategory, byNeed, lastMonths, debtTotals, cleanState, defaults, sum, expensesIn, dueDate, isOverdue, daysBetween, plain, dayTotals, vsLastMonth, recursDue, goalInfo, onDay, addDays, firstDue, firstDueDate, cycleOf, autoDebtIds, bills, billOverdue, addBillingRules, buildItems, rateOf, parseRate, formatRate, parseRates, formatRates, PRESETS, addFees, fixSeasy, trueRate };
+  root.Calc = { toISO, monthOf, addMonths, daysInMonth, parseMoney, splitInstallments, dueIn, isLater, summary, byCategory, byNeed, lastMonths, debtTotals, cleanState, defaults, sum, expensesIn, dueDate, isOverdue, daysBetween, plain, dayTotals, vsLastMonth, recursDue, goalInfo, onDay, addDays, firstDue, firstDueDate, cycleOf, autoDebtIds, bills, billOverdue, addBillingRules, buildItems, rateOf, parseRate, formatRate, parseRates, formatRates, PRESETS, addFees, fixSeasy, trueRate, settle, hoursLeft, setPaid, paidHistory };
 })(globalThis);

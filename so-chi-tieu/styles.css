@@ -271,3 +271,11 @@ dialog { scrollbar-width: thin; }
 .debt .plain { border-top: 1px solid var(--line); margin-top: 4px; }
 .debt .plain > summary { list-style: revert; display: list-item; min-height: 0; padding: 12px 2px; font-size: 15px; }
 .debt .plain > summary::after { content: none; }
+.rate-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--dim); font-size: 15px; }
+.rate-row .link { flex: none; }
+.recalc { border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
+.recalc > summary { padding: 12px 0; color: var(--main-text); font-weight: 600; cursor: pointer; }
+.recalc[open] { padding-bottom: 12px; }
+.hist-month { display: flex; justify-content: space-between; gap: 12px; margin: 14px 0 2px; font-size: 14px; color: var(--dim); font-weight: 600; }
+.hist { border-top: 1px solid var(--line); }
+.hist .row { padding: 7px 0 7px 12px; font-size: 15px; }

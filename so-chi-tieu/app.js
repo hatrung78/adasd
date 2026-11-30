@@ -50,7 +50,13 @@
       return false;
     }
   }
-  function commit(msg) { const ok = save(); render(); if (ok && msg) toast(msg); }
+  function commit(msg) {
+    const { fresh } = C.settle(state, Date.now());
+    fresh.forEach(id => openDebts.add(id));
+    const ok = save(), text = [msg, fresh.length ? 'Trả xong, giữ 1 ngày ở Đã thanh toán' : ''].filter(Boolean).join('. ');
+    render(); if (ok && text) toast(text);
+  }
+
 
   let toastTimer;
   function toast(msg) {
@@ -192,16 +198,29 @@
 
   /* ---------- Quỹ để dành ---------- */
   let moneyTab = 'debts';
-  const moneySeg = () => `<div class="seg" role="group" aria-label="Nợ hoặc quỹ">${[['debts', 'Khoản nợ'], ['goals', 'Quỹ để dành']].map(([v, t]) => `<button data-act="money-tab" data-v="${v}" aria-pressed="${moneyTab === v}">${t}</button>`).join('')}</div>`;
+  const stampDay = ms => { const s = C.toISO(new Date(ms)); return `${dm(s)}/${s.slice(0, 4)}`; };
+  const paidDebts = () => state.debts.filter(d => d.doneAt && !d.gone).sort((a, b) => b.doneAt - a.doneAt);
+  const moneySeg = () => `<div class="seg" role="group" aria-label="Nợ, đã thanh toán, quỹ">${[['debts', 'Khoản nợ'], ['paid', `Đã thanh toán${paidDebts().length ? ` (${paidDebts().length})` : ''}`], ['goals', 'Quỹ']].map(([v, t]) => `<button data-act="money-tab" data-v="${v}" aria-pressed="${moneyTab === v}">${t}</button>`).join('')}</div>`;
+  // Lưu vết các khoản đã trả xong: chỉ xem, không có ô tích.
+  function historyView() {
+    const h = C.paidHistory(state);
+    if (!h.count) return '';
+    const fold = (id, cls, head, body) => `<details class="${cls}" data-debt="${id}" ${openDebts.has(id) ? 'open' : ''}><summary>${head}</summary>${body}</details>`;
+    const fee = v => (v ? `, gồm lãi, phí ${fmt(v)} đ` : '');
+    const one = ({ debt: d, total, fee: f }) => fold('h-' + d.id, 'hist', `<span class="grow"><b>${esc(d.name)}</b><small>Trả xong ${stampDay(d.doneAt)}${fee(f)}</small></span>${vnd(total)}`,
+      d.items.map(i => `<div class="row"><span>${d.dueDay ? `Hạn ${dm(C.dueDate(d, i))}/${i.month.slice(0, 4)}` : monthName(i.month)}${i.paidAt ? ` <small class="dim">trả ${stampDay(i.paidAt)}</small>` : ''}</span>${vnd(i.amount)}</div>`).join(''));
+    return fold('hist', 'card debt', `<span class="grow"><b>Lịch sử đã trả</b><small>${h.count} khoản${fee(h.fee)}</small></span><span class="num">${fmt(h.total)} đ</span>`,
+      h.months.map(m => `<h3 class="hist-month"><span>${monthName(m.month)}</span><span class="num">${fmt(m.total)} đ</span></h3>${m.list.map(one).join('')}`).join(''));
+  }
   function goalsView() {
     const add = '<button class="btn wide" data-act="edit-goal">Thêm quỹ</button>';
     if (!state.goals.length) return `<div class="card empty"><p>Để dành dần cho khoản lớn biết trước: Tết, sửa xe, điện thoại.</p><button class="btn primary" data-act="edit-goal">Tạo quỹ đầu tiên</button></div>`;
     const month = C.monthOf(today()), infos = state.goals.map(g => ({ g, x: C.goalInfo(g, month) }));
     const plan = state.months[month], put = C.sum(infos.map(i => i.x.thisMonth));
-    return `<section class="card"><p class="dim small" style="margin:0">Đã để dành</p><p class="figure num">${fmt(C.sum(infos.map(i => i.x.saved)))} đ</p><p class="dim small" style="margin:0">Tháng này đã góp ${fmt(put)} đ${plan && plan.saving ? `, kế hoạch tiết kiệm ${fmt(plan.saving)} đ` : ''}</p></section>` +
+    return add + `<section class="card"><p class="dim small" style="margin:0">Đã để dành</p><p class="figure num">${fmt(C.sum(infos.map(i => i.x.saved)))} đ</p><p class="dim small" style="margin:0">Tháng này đã góp ${fmt(put)} đ${plan && plan.saving ? `, kế hoạch tiết kiệm ${fmt(plan.saving)} đ` : ''}</p></section>` +
       infos.map(({ g, x }) => `<section class="card goal"><div class="head"><h2>${esc(g.name)}</h2><b class="num ${x.left ? '' : 'good'}">${x.left ? Math.floor(x.saved / g.target * 100) + '%' : 'Đủ rồi'}</b></div>
         ${bar(Math.min(1, x.saved / g.target), `${g.name}: ${fmt(x.saved)} trên ${fmt(g.target)} đồng`)}<p class="dim small" style="margin:8px 0 12px">${fmt(x.saved)} / ${fmt(g.target)} đ${x.left && g.deadline ? (x.months ? `<br>Góp ${fmt(x.perMonth)} đ mỗi tháng để kịp ${monthName(g.deadline).toLowerCase()}` : `<br><span class="bad">Đã qua hạn ${monthName(g.deadline).toLowerCase()}</span>`) : ''}</p>
-        <div class="actions"><button class="btn primary" data-act="put-goal" data-id="${g.id}">Góp hoặc rút</button><button class="btn" data-act="edit-goal" data-id="${g.id}">Sửa</button></div></section>`).join('') + add;
+        <div class="actions"><button class="btn primary" data-act="put-goal" data-id="${g.id}">Góp hoặc rút</button><button class="btn" data-act="edit-goal" data-id="${g.id}">Sửa</button></div></section>`).join('');
   }
   function goalForm(id) {
     const old = state.goals.find(x => x.id === id);
@@ -313,12 +332,13 @@
       if (moneyTab === 'goals') return moneySeg() + goalsView();
       const period = C.monthOf(today());
       const add = '<button class="btn wide" data-act="edit-debt">Thêm khoản nợ</button>';
-      if (!state.debts.length) return moneySeg() + `<div class="card empty"><p>Chưa có khoản nợ nào. Mua bằng nguồn trả sau sẽ tự thêm vào đây.</p></div>` + add;
-      const totals = state.debts.map(d => C.debtTotals(d));
+      const active = state.debts.filter(d => !d.doneAt);
+      if (!active.length && moneyTab === 'debts') return moneySeg() + add + `<div class="card empty"><p>Không còn khoản nợ nào. Mua bằng nguồn trả sau sẽ tự thêm vào đây.</p></div>`;
+      const totals = active.map(d => C.debtTotals(d));
       const all = C.sum(totals.map(t => t.total)), paid = C.sum(totals.map(t => t.paid));
-      const check = (d, i, n, withName) => `<label class="check ${i.paid ? 'done' : ''}"><input type="checkbox" data-act="paid" data-id="${d.id}" data-n="${n}" ${i.paid ? 'checked' : ''}><span>${withName ? `<b>${esc(d.name)}</b><small>${C.isOverdue(d, i, today()) ? `<span class="bad">${d.dueDay ? dueText(C.dueDate(d, i)) : `Quá hạn, ${monthName(i.month).toLowerCase()}`}</span>` : d.dueDay ? dueText(C.dueDate(d, i)) : monthName(i.month)}</small>` : d.dueDay ? `${dm(C.dueDate(d, i))}/${i.month.slice(0, 4)}` : monthName(i.month)}</span>${vnd(i.amount)}</label>`;
+      const check = (d, i, n, withName) => `<label class="check ${i.paid ? 'done' : ''}"><input type="checkbox" data-act="paid" data-id="${d.id}" data-n="${n}" ${i.paid ? 'checked' : ''}><span>${withName ? `<b>${esc(d.name)}</b><small>${C.isOverdue(d, i, today()) ? `<span class="bad">${d.dueDay ? dueText(C.dueDate(d, i)) : `Quá hạn, ${monthName(i.month).toLowerCase()}`}</span>` : d.dueDay ? dueText(C.dueDate(d, i)) : monthName(i.month)}</small>` : d.dueDay ? `${dm(C.dueDate(d, i))}/${i.month.slice(0, 4)}` : monthName(i.month)}${!withName && i.paid && i.paidAt ? `<small>Trả ${stampDay(i.paidAt)}</small>` : ''}</span>${vnd(i.amount)}</label>`;
       // Nợ sinh từ mua trả sau gom theo hóa đơn (nguồn + ngày hạn); nợ nhập tay để riêng.
-      const auto = C.autoDebtIds(state), bills = C.bills(state);
+      const auto = C.autoDebtIds(state), bills = C.bills(state).filter(b => !b.settled);
       const billName = b => (b.date ? `${dm(b.date)}/${b.date.slice(0, 4)}` : monthName(b.month));
       const billRow = (b, withName) => {
         const late = C.billOverdue(b, today());
@@ -326,7 +346,15 @@
         const when = b.date ? (withName ? dueText(b.date) : dueText(b.date).replace(/^[^,]+, /, '')) : monthName(b.month);
         return `<label class="check ${b.paid ? 'done' : ''}"><input type="checkbox" data-act="bill" data-key="${esc(b.key)}" ${b.paid ? 'checked' : ''} ${b.done && !b.paid ? 'data-part' : ''}><span>${withName ? `<b>${esc(b.name)}</b>` : billName(b)}<small>${withName || !b.paid ? `<span class="${late ? 'bad' : ''}">${when}</span>, ` : ''}${note}</small></span>${vnd(b.total)}</label>`;
       };
-      const manual = state.debts.filter(d => !auto.has(d.id)), linked = state.debts.filter(d => auto.has(d.id));
+      const manual = active.filter(d => !auto.has(d.id)), linked = active.filter(d => auto.has(d.id));
+      if (moneyTab === 'paid') {
+        const when = d => { const x = new Date(d.doneAt), day = C.toISO(x); return `${day === today() ? 'hôm nay' : dm(day)} ${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`; };
+        const rest = d => { const h = C.hoursLeft(d, Date.now()); return h > 1 ? `còn sửa được ${h} giờ` : 'còn sửa được chưa tới 1 giờ'; };
+        const list = paidDebts();
+        return moneySeg() + (list.length ? `<p class="dim small" style="margin:0 4px">Bấm nhầm thì bỏ tích kỳ đó, khoản nợ sẽ về lại Khoản nợ. Sau 1 ngày khoản tự chuyển vào Lịch sử và không sửa được nữa.</p>` : '<div class="card empty"><p>Chưa có khoản nào vừa trả xong. Trả hết mọi kỳ thì khoản nợ chuyển vào đây 1 ngày.</p></div>') +
+          list.map(d => `<details class="card debt" data-debt="${d.id}" ${openDebts.has(d.id) ? 'open' : ''}><summary><span class="grow"><b>${esc(d.name)}</b><small>Trả xong ${when(d)}, ${rest(d)}</small></span><span class="num good">${fmt(C.debtTotals(d).total)} đ</span></summary>
+          <div style="margin-top:6px">${d.items.map((i, n) => check(d, i, n)).join('')}</div><button class="link" data-act="edit-debt" data-id="${d.id}">Sửa hoặc xóa</button></details>`).join('') + historyView();
+      }
       const dueNow = [];
       manual.forEach(d => d.items.forEach((i, n) => { if (!i.paid && (i.month <= period || C.isOverdue(d, i, today()))) dueNow.push({ d, i, n }); }));
       const key = x => C.dueDate(x.d, x.i) || x.i.month + '-31';
@@ -340,7 +368,7 @@
           ${bar(t.total ? t.paid / t.total : 0, 'Đã trả')}${t.fee ? `<p class="dim small" style="margin:8px 0 0">Gồm lãi, phí ${fmt(t.fee)} đ${d.rate ? ` (${C.formatRate(d.rate)}% mỗi tháng)` : ''}</p>` : ''}<div style="margin-top:6px">${d.items.map((i, n) => check(d, i, n)).join('')}</div>
           <button class="link" data-act="edit-debt" data-id="${d.id}">Sửa khoản nợ</button></details>`;
       };
-      return moneySeg() + `<section class="card"><p class="dim small" style="margin:0">Còn phải trả</p><p class="figure num">${fmt(all - paid)} đ</p>${bar(all ? paid / all : 0, 'Đã trả')}<p class="dim small" style="margin:8px 0 0">Đã trả ${fmt(paid)} / ${fmt(all)} đ</p></section>` +
+      return moneySeg() + add + `<section class="card"><p class="dim small" style="margin:0">Còn phải trả</p><p class="figure num">${fmt(all - paid)} đ</p>${bar(all ? paid / all : 0, 'Đã trả')}<p class="dim small" style="margin:8px 0 0">Đã trả ${fmt(paid)} / ${fmt(all)} đ</p></section>` +
         (dueNow.length || billsNow.length ? `<section class="card"><h2>Cần trả đến hết tháng này</h2>${billsNow.map(b => billRow(b, true)).join('')}${dueNow.map(x => check(x.d, x.i, x.n, true)).join('')}${late.length ? `<button class="link" data-act="pay-late">Đã trả hết khoản quá hạn (${late.length})</button>` : ''}</section>` : '') +
         [...new Set(bills.map(b => b.src))].map(src => {
           const list = bills.filter(b => b.src === src), next = list.find(b => !b.paid);
@@ -350,7 +378,7 @@
           ${bar(total ? (total - left) / total : 0, 'Đã trả')}${fee ? `<p class="dim small" style="margin:8px 0 0">Gồm lãi, phí ${fmt(fee)} đ</p>` : ''}<div style="margin-top:6px">${list.map(b => billRow(b)).join('')}</div>
           <details class="plain" data-debt="${id}-x" ${openDebts.has(id + '-x') ? 'open' : ''}><summary>Từng khoản mua (${one.length})</summary>${byLeft(one).map(d => { const x = state.expenses.find(e => e.debtId === d.id); return `<button class="item" data-act="edit-debt" data-id="${d.id}"><span class="grow"><b>${esc(x.note || (state.cats.find(c => c.id === x.cat) || { name: '' }).name)}</b><span class="meta">Mua ${dm(x.date)}, ${d.items.length} kỳ, còn ${fmt(C.debtTotals(d).left)} đ</span></span>${vnd(x.amount)}</button>`; }).join('')}</details></details>`;
         }).join('') +
-        byLeft(manual).map(card).join('') + add;
+        byLeft(manual).map(card).join('');
     },
 
     settings() {
@@ -415,13 +443,79 @@
     return { id, ...(due ? { dueDay: due } : {}), name: `${src.name}: ${e.note || cat.name}`.slice(0, 300), items: C.buildItems(src.fees, e.amount, n, start, rate || 0, { date: e.date, dueDay: due }), ...(rate ? { rate } : {}) };
   };
   // Số kỳ chọn được: theo biểu phí của nguồn, chưa có biểu phí thì danh sách chung.
-  const tenors = (src, extra) => [...new Set((src && src.fees ? Object.keys(src.fees.rates).map(Number) : [1, 2, 3, 6, 9, 12]).concat(extra || []))].sort((a, b) => a - b);
+  const tenors = (src, extra) => [...new Set((src && src.fees ? Object.keys(src.fees.rates).map(Number) : src && !src.id ? [...Array.from({ length: 24 }, (_, i) => i + 1), 36, 48, 60] : [1, 2, 3, 6, 9, 12]).concat(extra || []))].sort((a, b) => a - b);
   function schedHTML(items, due) {
     const total = C.sum(items.map(i => i.amount)), fee = C.sum(items.map(i => i.fee || 0));
     const at = m => (due ? `${dm(C.onDay(m, due))}/${m.slice(0, 4)}` : monthName(m));
-    const same = items.length > 2 && items.slice(0, -1).every(i => i.amount === items[0].amount);
-    return `<p class="sched-sum">${same ? `<b>${fmt(items[0].amount)} đ</b> mỗi kỳ` : items.length === 1 ? `<b>${fmt(total)} đ</b>` : `Kỳ đầu <b>${fmt(items[0].amount)} đ</b>`}<span>${fee ? `Lãi, phí ${fmt(fee)} đ. Tổng trả ${fmt(total)} đ` : 'Không lãi, phí'}</span></p>` +
+    const near = (a, b) => Math.abs(a - b) < 10, last = items.length - 1;
+    const same = last > 0 && items.every((i, k) => near(i.amount, items[0].amount) || (last > 1 && k === last));
+    const evenFee = last > 0 && fee && items.every(i => near(i.fee || 0, items[0].fee || 0));
+    return `<p class="sched-sum">${same ? `<b>${fmt(items[0].amount)} đ</b> mỗi kỳ` : items.length === 1 ? `<b>${fmt(total)} đ</b>` : `Kỳ đầu <b>${fmt(items[0].amount)} đ</b>`}<span>${fee ? `${evenFee ? `Gồm ${fmt(items[0].fee)} đ phí mỗi kỳ. ` : ''}Tổng lãi, phí ${fmt(fee)} đ. Tổng trả ${fmt(total)} đ` : 'Không lãi, phí'}</span></p>` +
       (items.length > 1 ? `<details><summary>Xem ${items.length} kỳ</summary>${items.map(i => `<div class="row"><span>${at(i.month)}${i.fee ? ` <small class="dim">phí ${fmt(i.fee)}</small>` : ''}</span>${vnd(i.amount)}</div>`).join('')}</details>` : '');
+  }
+  /* ---------- Phần tính kỳ trả, dùng chung cho khoản chi và khoản nợ ---------- */
+  const ISO = /^\d{4}-\d{2}-\d{2}$/;
+  const planFields = () => `<div class="field" data-plan hidden style="gap:12px">
+      <div class="two"><label class="field"><span>Trả trong</span><select name="count"></select></label><label class="field"><span>Kỳ đầu</span><select name="first"></select></label></div>
+      <p class="due" data-due style="margin:0"></p>
+      <div class="rate-row"><span data-ratetext></span><button type="button" class="link" data-rateedit>Sửa</button></div>
+      <div class="field" data-ratein hidden style="gap:8px"><label class="field"><span>Lãi, phí % mỗi tháng (ghi đúng số app vay hiện)</span><input name="rate" inputmode="decimal" autocomplete="off"></label><label class="check" data-remember hidden><input type="checkbox" name="remember" checked><span>Nhớ % này cho những lần sau</span></label></div>
+      <div class="sched" data-sched hidden></div></div>`;
+  function rateText(src, n, rate) {
+    if (!rate) return 'Không lãi, phí';
+    const p = C.formatRate(rate) + '%', type = src.fees ? src.fees.type : 'flat';
+    if (type === 'flat') return `Phí ${p} mỗi kỳ`;
+    if (type === 'upfront') return `Phí ${p} × ${n} tháng, thu ở kỳ đầu${src.fees.min ? `, tối thiểu ${fmt(src.fees.min)} đ` : ''}`;
+    if (type === 'daily') return `Lãi ${p} mỗi tháng (${C.formatRate(Math.round(C.trueRate(rate, n) * 12000) / 10)}%/năm)`;
+    return `Lãi ${p} mỗi tháng trên dư nợ`;
+  }
+  // was: các giá trị đã lưu khi sửa { src, count, first, rate }
+  function planBox(form, was) {
+    const f = form.elements, box = $('[data-plan]', form), at = s => $(s, box);
+    let srcKey = null, stamp = '', rateKey = '', pickedFirst = false, ownRate = false;
+    box.addEventListener('input', ev => { if (ev.target === f.first) pickedFirst = true; if (ev.target === f.rate) ownRate = true; });
+    at('[data-rateedit]').addEventListener('click', () => { at('[data-ratein]').hidden = false; f.rate.focus(); f.rate.select(); });
+    function sync(src, date, amount) {
+      box.hidden = !src || !src.later || !ISO.test(date);
+      if (box.hidden) return;
+      const initial = srcKey === null, auto = C.firstDue(src, date);
+      if (srcKey !== src.id) {
+        if (!initial) pickedFirst = false;
+        const mine = was && was.src === src.id, list = tenors(src, mine ? was.count : []), now = initial && mine ? was.count : Number(f.count.value);
+        f.count.innerHTML = list.map(k => `<option value="${k}" ${k === (list.includes(now) ? now : list[0]) ? 'selected' : ''}>${k} kỳ</option>`).join('');
+      }
+      // Đổi ngày hoặc nguồn thì tính lại kỳ đầu, trừ khi người dùng đã tự chọn tháng.
+      if (stamp !== src.id + date) {
+        const want = initial && was ? was.first : pickedFirst ? f.first.value : auto.month;
+        f.first.innerHTML = monthOptions(want, C.monthOf(date), 14); stamp = src.id + date;
+      }
+      // Đổi nguồn hoặc số kỳ thì lấy lại % theo biểu phí; khoản đang sửa giữ % đã lưu.
+      const n = Number(f.count.value), key = src.id + '|' + n;
+      if (rateKey !== key) {
+        f.rate.value = C.formatRate(initial && was ? was.rate : C.rateOf(src.fees, n));
+        rateKey = key; ownRate = false; at('[data-ratein]').hidden = true;
+      }
+      srcKey = src.id;
+      const rate = C.parseRate(f.rate.value), bad = Number.isNaN(rate), start = f.first.value;
+      const on = m => (auto.dueDay ? `${dm(C.onDay(m, auto.dueDay))}/${m.slice(0, 4)}` : monthName(m).toLowerCase());
+      at('[data-due]').textContent = n > 1 ? `Trả từ ${on(start)} đến ${on(C.addMonths(start, n - 1))}` : `Phải trả ${on(start)}`;
+      at('[data-ratetext]').textContent = bad ? 'Lãi, phí chưa đúng' : rateText(src, n, rate);
+      at('[data-remember]').hidden = !ownRate || bad || !src.id || rate === C.rateOf(src.fees, n);
+      const sched = at('[data-sched]');
+      sched.hidden = bad || !(amount >= 1000) || (n === 1 && !rate);
+      if (!sched.hidden) {
+        const open = $('details', sched) && $('details', sched).open;
+        sched.innerHTML = schedHTML(C.buildItems(src.fees, amount, n, start, rate, { date, dueDay: auto.dueDay }), auto.dueDay);
+        if (open && $('details', sched)) $('details', sched).open = true;
+      }
+    }
+    function learn(src) {
+      const n = Number(f.count.value), rate = C.parseRate(f.rate.value);
+      if (!ownRate || !src.id || !f.remember.checked || rate === C.rateOf(src.fees, n)) return;
+      if (!src.fees) src.fees = { type: 'flat', rates: Object.fromEntries(tenors(src).map(k => [k, 0])) };
+      src.fees.rates[n] = rate;
+    }
+    return { sync, learn };
   }
   function expenseForm(id) {
     const old = state.expenses.find(e => e.id === id);
@@ -439,8 +533,7 @@
       <fieldset class="field"><legend>Tiêu cho gì</legend><div class="picks">${state.cats.map(c => `<label><input type="radio" name="cat" value="${c.id}" ${c.id === e.cat ? 'checked' : ''}>${icon(c)}<span>${esc(c.name)}</span></label>`).join('')}</div></fieldset>
       <div class="two"><input type="date" name="date" value="${e.date}" aria-label="Ngày chi"><div class="seg" role="radiogroup" aria-label="Cần hay muốn">${chip('need', 'can', 'Cần', e.need === 'can')}${chip('need', 'muon', 'Muốn', e.need === 'muon')}</div></div>
       <fieldset class="field"><legend>Nguồn tiền</legend><div class="chips tight">${state.srcs.map(s => chip('src', s.id, s.name, s.id === e.src)).join('')}</div></fieldset>
-      <div class="two" data-later hidden><label class="field"><span>Trả trong</span><select name="count">${tenors(srcOf(e.src), count).map(n => `<option value="${n}" ${n === count ? 'selected' : ''}>${n} kỳ</option>`).join('')}</select></label>
-        <label class="field"><span>Kỳ đầu</span><select name="first">${monthOptions(first, C.monthOf(e.date), 14)}</select></label><label class="field wide2" data-rate hidden><span>Lãi, phí % mỗi tháng (sửa theo số trên app nếu khác)</span><input name="rate" inputmode="decimal" autocomplete="off"></label><p class="due" data-due></p><div class="sched wide2" data-sched hidden></div></div>
+      ${planFields()}
       ${buttons('Lưu', old ? 'Xóa' : '')}`, f => {
       const amount = money(f, 'amount');
       if (!amount) return 'Nhập số tiền, ví dụ 35000 hoặc 35k.';
@@ -454,7 +547,8 @@
       if (Number.isNaN(rate)) return 'Lãi, phí mỗi tháng từ 0 đến 20%.';
       // Không đụng tới tiền, nguồn và kỳ trả thì giữ nguyên các kỳ, kể cả kỳ đã chỉnh tay.
       const keep = linked && later && next.src === old.src && amount === old.amount && n === count && start === first && rate === oldRate;
-      if (linked && !keep && linked.items.some(i => i.paid)) return 'Khoản trả sau này đã trả một phần. Hãy sửa các kỳ ở mục Nợ.';
+      if (linked && !keep && linked.gone) return 'Khoản trả sau này đã thanh toán xong nên không đổi số tiền, nguồn hay kỳ được nữa.';
+      if (linked && !keep && linked.items.some(i => i.paid)) return 'Khoản trả sau này đã có kỳ trả rồi. Hãy bỏ tích hoặc sửa các kỳ ở mục Nợ.';
       if (keep) {
         next.debtId = linked.id;
         const due = C.firstDue(srcOf(next.src), date).dueDay;
@@ -466,58 +560,27 @@
           state.debts.push(debt); next.debtId = debt.id;
         }
       }
+      if (later) plan.learn(srcOf(next.src));
       if (old) state.expenses[state.expenses.indexOf(old)] = next; else state.expenses.push(next);
       ym = C.monthOf(date);
       commit(old ? 'Đã sửa' : 'Đã ghi ' + fmt(amount) + ' đ');
     });
     const guess = $('[data-guess]', form), input = form.elements.amount;
-    let touched = false;
+    const plan = planBox(form, linked ? { src: e.src, count, first, rate: oldRate } : null);
     const sync = () => {
       const raw = input.value.trim(), n = /^\d{1,4}$/.test(raw) ? Number(raw) : 0;
       guess.innerHTML = n ? [1e3, 1e4, 1e5, 1e6].map(k => n * k).filter(v => v >= 1000 && v <= 5e7).slice(0, 3).map(v => `<button type="button" data-v="${v}">${fmt(v)}</button>`).join('') : '';
       guess.hidden = !n;
-      const src = srcOf(form.elements.src.value), date = form.elements.date.value, ok = /^\d{4}-\d{2}-\d{2}$/.test(date);
-      $('[data-later]', form).hidden = !src.later;
-      if (!src.later || !ok) return;
-      const auto = C.firstDue(src, date), sel = form.elements.first;
-      // Đổi ngày hoặc nguồn thì tính lại kỳ đầu, trừ khi người dùng đã tự chọn tháng.
-      const stamp = src.id + date;
-      if (stamp !== sel.dataset.stamp) {
-        const want = touched ? sel.value : sel.dataset.stamp === undefined && linked ? first : auto.month;
-        sel.innerHTML = monthOptions(want, C.monthOf(date), 14); sel.dataset.stamp = stamp;
-      }
-      const cnt = form.elements.count;
-      if (cnt.dataset.src !== src.id) {
-        const now = Number(cnt.value), keepOld = linked && src.id === old.src ? count : [], list = tenors(src, keepOld);
-        cnt.innerHTML = list.map(k => `<option value="${k}" ${k === (list.includes(now) ? now : list[0]) ? 'selected' : ''}>${k} kỳ</option>`).join('');
-        cnt.dataset.src = src.id;
-      }
-      // Đổi nguồn hoặc số kỳ thì lấy lại % theo biểu phí; khoản đang sửa giữ % đã lưu.
-      const rateEl = form.elements.rate, rateKey = src.id + cnt.value;
-      if (rateEl.dataset.key !== rateKey) {
-        const keepRate = rateEl.dataset.key === undefined && linked;
-        rateEl.value = C.formatRate(keepRate ? oldRate : C.rateOf(src.fees, Number(cnt.value))); rateEl.dataset.key = rateKey;
-      }
-      const times = Number(form.elements.count.value), at = m => (auto.dueDay ? `${dm(C.onDay(m, auto.dueDay))}/${m.slice(0, 4)}` : monthName(m).toLowerCase());
-      $('[data-due]', form).textContent = times > 1 ? `Trả từ ${at(sel.value)} đến ${at(C.addMonths(sel.value, times - 1))}` : `Phải trả ${at(sel.value)}`;
-      const amount = C.parseMoney(input.value), rate = C.parseRate(rateEl.value), box = $('[data-sched]', form);
-      $('[data-rate]', form).hidden = !src.fees || (times === 1 && !C.rateOf(src.fees, 1) && !rate);
-      box.hidden = !(amount >= 1000) || Number.isNaN(rate) || (times === 1 && !rate);
-      if (!box.hidden) {
-        const open = $('details', box) && $('details', box).open;
-        box.innerHTML = schedHTML(C.buildItems(src.fees, amount, times, sel.value, rate, { date, dueDay: auto.dueDay }), auto.dueDay);
-        if (open) $('details', box).open = true;
-      }
+      plan.sync(srcOf(form.elements.src.value), form.elements.date.value, C.parseMoney(input.value));
     };
     // Giữ gợi ý khi bấm: chặn mất tiêu điểm trước khi nút nhận được cú bấm.
     guess.addEventListener('pointerdown', ev => ev.preventDefault());
     guess.addEventListener('click', ev => { const b = ev.target.closest('[data-v]'); if (b) { input.value = fmt(Number(b.dataset.v)); sync(); } });
     form.addEventListener('input', sync); sync();
-    form.elements.first.addEventListener('change', () => { touched = true; sync(); });
     form.elements.date.addEventListener('change', sync);
     const del = $('[data-del]', form);
     if (del) del.addEventListener('click', () => {
-      if (linked && linked.items.some(i => i.paid)) { $('.err', form).textContent = 'Khoản trả sau này đã trả một phần. Hãy xóa khoản nợ ở mục Nợ trước.'; return; }
+      if (linked && !linked.gone && linked.items.some(i => i.paid)) { $('.err', form).textContent = 'Khoản trả sau này đã có kỳ trả rồi. Hãy xóa khoản nợ ở mục Nợ trước.'; return; }
       dlg.close();
       confirmBox('Xóa khoản chi?', `${old.note || 'Khoản chi'}: ${fmt(old.amount)} đ${linked ? '. Các kỳ trả sau của nó cũng bị xóa.' : ''}`, 'Xóa', () => {
         state.expenses = state.expenses.filter(x => x.id !== old.id);
@@ -564,90 +627,110 @@
   const dueDayOf = (f, field) => { const v = f.elements[field || 'dueDay'].value.trim(); if (!v) return 0; const n = Number(v); return Number.isInteger(n) && n >= 1 && n <= 31 ? n : NaN; };
   function debtForm(id) {
     const old = state.debts.find(d => d.id === id);
+    const bought = old && state.expenses.find(e => e.debtId === old.id);
     const now = C.monthOf(today());
-    const kinds = state.srcs.filter(s => s.later && s.fees);
-    let list;
+    const other = { id: '', name: 'Vay người quen, khác', later: true };
+    const kinds = state.srcs.filter(s => s.later).concat(other);
+    const flat = s => C.plain(s).replace(/\s/g, '');
+    const guess = name => kinds.find(s => s.id && flat(name).includes(flat(s.name)));
+    const was = old && old.items.length ? { src: ((old.src && kinds.find(s => s.id === old.src)) || guess(old.name) || other).id, count: old.items.length, first: old.items[0].month, rate: old.rate || 0 } : null;
+    const firstDate = !was ? today() : old.date || C.onDay(C.addMonths(was.first, -1), old.dueDay || 1);
+    const total0 = old ? C.sum(old.items.map(i => i.amount - (i.fee || 0))) : 0;
+    let list, plan, applied = false, filled = false, picked = false;
+    const nameField = `<label class="field"><span>Tên${old ? '' : ' (trống thì lấy tên nguồn)'}</span><input name="name" maxlength="120" autocomplete="off" value="${old ? esc(old.name) : ''}" placeholder="SEasy, vay bạn…"></label>`;
+    const dueField = `<label class="field" data-dueday><span>Ngày đến hạn mỗi tháng (trống nếu không cố định)</span><input name="dueDay" type="number" inputmode="numeric" min="1" max="31" value="${old && old.dueDay ? old.dueDay : ''}"></label>`;
+    const calc = `<fieldset class="field"><legend>Vay ở đâu</legend><div class="chips tight">${kinds.map(s => `<label><input type="radio" name="kind" value="${s.id}" ${was && was.src === s.id ? 'checked' : ''}><span>${esc(s.name)}</span></label>`).join('')}</div></fieldset>
+      <label class="field"><span>Ngày vay</span><input type="date" name="date" value="${firstDate}"></label>${planFields()}`;
+    const amountBox = `<label class="amount-box"><span>Số tiền vay (đ)</span><input class="amount" name="total" inputmode="numeric" data-money autocomplete="off" value="${total0 ? fmt(total0) : ''}" placeholder="0"></label>`;
+    const lines = `<div class="field" data-manual ${old ? '' : 'hidden'}><span>Các kỳ phải trả</span><div class="field" data-lines></div><button type="button" class="link" data-add>Thêm kỳ</button></div>`;
     const form = open(`<h2>${old ? 'Sửa khoản nợ' : 'Thêm khoản nợ'}</h2>
-      <label class="field"><span>Tên</span><input name="name" maxlength="120" autocomplete="off" value="${old ? esc(old.name) : ''}" placeholder="SEasy, vay bạn…"></label>
-      ${old ? '' : `<label class="field"><span>Loại</span><select name="kind"><option value="">Không lãi, tự nhập</option>${kinds.map(s => `<option value="${s.id}">${esc(s.name)} (tính lãi, phí)</option>`).join('')}</select></label>
-      <div class="two"><label class="field"><span>Số tiền vay</span><input name="total" data-money autocomplete="off" placeholder="0"></label><label class="field"><span>Số kỳ</span><input name="n" type="number" inputmode="numeric" min="1" max="60" value="1"><select name="nk" hidden></select></label></div>
-      <div class="two" data-kind hidden><label class="field"><span>Ngày vay</span><input type="date" name="date" value="${today()}"></label><label class="field"><span>% mỗi tháng app hiện</span><input name="rate" inputmode="decimal" autocomplete="off"></label></div>
-      <label class="field" data-first><span>Bắt đầu trả từ</span><select name="first">${monthOptions(now, now, 14)}</select></label>
-      <div class="sched" data-sched hidden></div><button type="button" class="btn" data-split>Chia thành các kỳ để sửa</button>`}
-      <label class="field" data-dueday><span>Ngày đến hạn mỗi tháng (trống nếu không cố định)</span><input name="dueDay" type="number" inputmode="numeric" min="1" max="31" value="${old && old.dueDay ? old.dueDay : ''}"></label>
-      <div class="field"><span>${old ? 'Các kỳ phải trả' : 'Các kỳ phải trả (để trống thì app tự tạo)'}</span><div class="field" data-lines></div><button type="button" class="link" data-add>Thêm kỳ</button></div>${buttons('Lưu', old ? 'Xóa' : '')}`, f => {
-      const name = f.elements.name.value.trim() || (!old && kindOf() ? kindOf().name : '');
-      if (!name) return 'Nhập tên khoản nợ.';
-      let items = [];
-      for (const l of list.lines()) {
+      ${old ? nameField + dueField + (bought ? '<button type="button" class="btn" data-bought>Đổi số tiền, số kỳ, lãi ở khoản chi</button>' : `<details class="recalc"><summary>Tính lại theo lãi, phí</summary><div class="field" data-calc style="gap:12px"><p class="dim small" style="margin:0">Đổi các ô này thì các kỳ bên dưới được tính lại.</p>${amountBox}${calc}</div></details>`) + lines
+        : amountBox + calc + nameField + dueField + '<button type="button" class="link" data-split>Sửa tay từng kỳ</button>' + lines}${buttons('Lưu', old ? 'Xóa' : '')}`, f => {
+      const src = kindOf(), p = bought ? null : readPlan();
+      const items = [];
+      if (!$('[data-manual]', f).hidden) for (const l of list.lines()) {
         const amount = C.parseMoney($('[data-money]', l).value);
         if (!Number.isSafeInteger(amount)) return 'Có kỳ ghi sai số tiền.';
         if (!amount) continue;
         const fee = Math.min(amount, Number($('[data-fee]', l).value) || 0);
-        items.push({ month: $('select', l).value, amount, paid: $('[data-paid]', l).value === '1', ...(fee ? { fee } : {}) });
+        items.push({ month: $('select', l).value, amount, paid: $('[data-paid]', l).value !== '0', ...(Number($('[data-paid]', l).value) > 1 ? { paidAt: Number($('[data-paid]', l).value) } : {}), ...(fee ? { fee } : {}) });
       }
-      const plan = old ? null : readPlan();
-      // Không thêm kỳ nào thì tự tạo từ số tiền và số kỳ (mặc định 1 kỳ).
-      if (!items.length && !old) {
-        if (plan.error) return plan.error;
-        items = plan.items;
-      }
+      const usePlan = old ? applied : !items.length || filled;
+      if (usePlan && p.error) return p.error;
+      if (!items.length && !old) items.push(...p.items);
       if (!items.length) return 'Thêm ít nhất một kỳ phải trả.';
-      const due = plan && plan.due ? plan.due : dueDayOf(f);
+      const name = f.elements.name.value.trim() || (!old && src && src.id ? src.name : '');
+      if (!name) return 'Nhập tên khoản nợ.';
+      const due = !old && usePlan ? p.due : dueDayOf(f);
       if (Number.isNaN(due)) return 'Ngày đến hạn từ 1 đến 31.';
       items.sort((a, b) => a.month.localeCompare(b.month));
       const debt = old || { id: uid('d') };
       debt.name = name; debt.items = items;
       if (due) debt.dueDay = due; else delete debt.dueDay;
-      if (plan && plan.rate) debt.rate = plan.rate;
+      if (usePlan) {
+        debt.date = p.date;
+        if (src.id) debt.src = src.id; else delete debt.src;
+        if (p.rate) debt.rate = p.rate; else delete debt.rate;
+        plan.learn(src);
+      }
       if (!old) state.debts.push(debt);
       commit('Đã lưu');
     });
-    function kindOf() { return old ? null : state.srcs.find(s => s.id === form.elements.kind.value) || null; }
-    // Đọc số tiền, số kỳ, lãi và dựng lịch trả.
+    function kindOf() { const on = $('input[name="kind"]:checked', form); return on ? kinds.find(s => s.id === on.value) : null; }
+    // Đọc số tiền, nguồn vay, số kỳ, lãi và dựng lịch trả.
     function readPlan() {
-      const f = form.elements, src = kindOf(), total = money(form, 'total');
+      const f = form.elements, src = kindOf(), total = money(form, 'total'), date = f.date.value;
       if (Number.isNaN(total)) return { error: 'Số tiền chưa đúng.' };
-      if (!total) return { error: 'Nhập số tiền vay hoặc thêm ít nhất một kỳ.' };
+      if (!total) return { error: 'Nhập số tiền vay, ví dụ 2000000 hoặc 2tr.' };
       if (total < 1000) return { error: `${fmt(total)} đ có phải thiếu số 0 không? Gõ ${fmt(total)}k nếu là ${fmt(total * 1000)} đ.` };
-      const n = Number(src ? f.nk.value : f.n.value || 1);
-      if (!Number.isInteger(n) || n < 1 || n > 60) return { error: 'Số kỳ từ 1 đến 60.' };
-      if (!src) return { items: C.splitInstallments(total, n, f.first.value), n };
-      const rate = C.parseRate(f.rate.value);
+      if (!src) return { error: 'Chọn khoản này vay ở đâu.' };
+      if (!ISO.test(date)) return { error: 'Chọn ngày vay.' };
+      const n = Number(f.count.value), rate = C.parseRate(f.rate.value);
       if (Number.isNaN(rate)) return { error: 'Lãi, phí mỗi tháng từ 0 đến 20%.' };
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date.value)) return { error: 'Chọn ngày vay.' };
-      const first = C.firstDue(src, f.date.value);
-      return { items: C.buildItems(src.fees, total, n, first.month, rate, { date: f.date.value, dueDay: first.dueDay }), n, rate, due: first.dueDay };
+      const auto = C.firstDue(src, date).dueDay, due = auto || dueDayOf(form);
+      if (Number.isNaN(due)) return { error: 'Ngày đến hạn từ 1 đến 31.' };
+      return { items: C.buildItems(src.fees, total, n, f.first.value, rate, { date, dueDay: auto }), n, rate, due, date };
     }
     const start = old && old.items.length && old.items[0].month < now ? old.items[0].month : C.addMonths(now, -3);
-    list = lineList(form, '[data-lines]', i => `<select aria-label="Tháng">${monthOptions(i.month, start, 48)}</select><span><input type="hidden" data-paid value="${i.paid ? 1 : 0}"><input type="hidden" data-fee value="${i.fee || 0}"><input data-money aria-label="Số tiền" autocomplete="off" value="${i.amount ? fmt(i.amount) : ''}" placeholder="0"></span>`, old ? old.items : []);
+    list = lineList(form, '[data-lines]', i => `<select aria-label="Tháng">${monthOptions(i.month, start, 48)}</select><span><input type="hidden" data-paid value="${i.paid ? i.paidAt || 1 : 0}"><input type="hidden" data-fee value="${i.fee || 0}"><input data-money aria-label="Số tiền" autocomplete="off" value="${i.amount ? fmt(i.amount) : ''}" placeholder="0"></span>`, old ? old.items : []);
     $('[data-add]', form).addEventListener('click', () => {
-      const lines = list.lines(), prev = lines.length && $('select', lines[lines.length - 1]).value;
+      const all = list.lines(), prev = all.length && $('select', all[all.length - 1]).value;
       list.add({ month: prev ? C.addMonths(prev, 1) : now, amount: 0, paid: false });
     });
-    if (!old) {
+    if (bought) $('[data-bought]', form).addEventListener('click', () => expenseForm(bought.id));
+    else {
       const f = form.elements;
-      let stamp = '', rateFor = '';
+      plan = planBox(form, was);
       const sync = ev => {
+        const t = ev && ev.target;
+        if (t && t.name === 'kind') picked = true;
+        if (t && t.name === 'name' && !old && !picked) { const s = guess(f.name.value), r = s && $(`input[name="kind"][value="${s.id}"]`, form); if (r) r.checked = true; }
         const src = kindOf();
-        $('[data-kind]', form).hidden = !src; f.nk.hidden = !src; f.n.hidden = Boolean(src);
-        $('[data-first]', form).hidden = Boolean(src); $('[data-dueday]', form).hidden = Boolean(src);
-        const box = $('[data-sched]', form);
-        box.hidden = true;
-        if (!src) return;
-        if (stamp !== src.id) { const t = tenors(src); f.nk.innerHTML = t.map(n => `<option value="${n}">${n} kỳ</option>`).join(''); stamp = src.id; }
-        const key = src.id + f.nk.value;
-        if (rateFor !== key) { f.rate.value = C.formatRate(C.rateOf(src.fees, Number(f.nk.value))); rateFor = key; }
-        const p = readPlan();
-        if (p.error) return;
-        box.hidden = false; box.innerHTML = schedHTML(p.items, p.due);
+        plan.sync(src, f.date.value, C.parseMoney(f.total.value));
+        if (!old) $('[data-dueday]', form).hidden = Boolean(src && ISO.test(f.date.value) && C.firstDue(src, f.date.value).dueDay);
+        if (!t) return;
+        if (old) {
+          // Đang sửa: đổi phần tính thì dựng lại các kỳ, giữ dấu đã trả theo tháng.
+          if (!t.closest('[data-calc]') || t.name === 'remember') return;
+          const p = readPlan();
+          if (p.error) return;
+          const paid = new Map(list.lines().map(l => [$('select', l).value, Number($('[data-paid]', l).value)]).filter(x => x[1]));
+          list.clear(); p.items.forEach(i => list.add({ ...i, paid: paid.has(i.month), paidAt: paid.get(i.month) > 1 ? paid.get(i.month) : 0 }));
+          f.dueDay.value = p.due || ''; applied = true;
+        } else if (filled && !t.closest('[data-manual]') && !['name', 'dueDay', 'remember'].includes(t.name)) {
+          // Đổi số tiền, số kỳ… sau khi đã chia tay thì bỏ các kỳ cũ, tránh lưu số không khớp.
+          list.clear(); filled = false; $('[data-manual]', form).hidden = true; $('[data-split]', form).hidden = false;
+        }
       };
       form.addEventListener('input', sync); sync();
-      $('[data-split]', form).addEventListener('click', () => {
-        const p = readPlan(), err = $('.err', form);
-        if (p.error) { err.textContent = p.error; return; }
-        err.textContent = ''; list.clear(); p.items.forEach(list.add);
+      f.date.addEventListener('change', sync);
+      if (!old) $('[data-split]', form).addEventListener('click', ev => {
+        const p = readPlan();
+        $('.err', form).textContent = '';
+        list.clear(); filled = !p.error; if (filled) p.items.forEach(list.add);
+        $('[data-manual]', form).hidden = false; ev.target.hidden = true;
       });
+      if (!old) f.total.focus();
     }
     const del = $('[data-del]', form);
     if (del) del.addEventListener('click', () => { dlg.close(); confirmBox('Xóa khoản nợ?', `${old.name} và toàn bộ các kỳ sẽ bị xóa. Khoản chi đã ghi vẫn giữ.`, 'Xóa', () => {
@@ -848,7 +931,7 @@
     'this-month': () => { ym = C.monthOf(today()); render(); },
     'pay-late': () => {
       const auto = C.autoDebtIds(state), items = state.debts.filter(d => !auto.has(d.id)).flatMap(d => d.items.filter(i => C.isOverdue(d, i, today())));
-      confirmBox('Đã trả hết khoản quá hạn?', `${items.length} kỳ, tổng ${fmt(C.sum(items.map(i => i.amount)))} đ, sẽ được đánh dấu đã trả.`, 'Đã trả', () => { items.forEach(i => { i.paid = true; }); commit('Đã đánh dấu'); });
+      confirmBox('Đã trả hết khoản quá hạn?', `${items.length} kỳ, tổng ${fmt(C.sum(items.map(i => i.amount)))} đ, sẽ được đánh dấu đã trả.`, 'Đã trả', () => { items.forEach(i => C.setPaid(i, true, Date.now())); commit('Đã đánh dấu'); });
     },
     csv,
     wipe: () => confirmBox('Xóa tất cả?', 'Mọi khoản chi, khoản nợ và kế hoạch trên máy này sẽ mất, không lấy lại được nếu chưa có file sao lưu.', 'Xóa tất cả', () => {
@@ -869,12 +952,12 @@
     if (ev.target.id === 'to') setRange(lst.from || ev.target.value, ev.target.value);
     if (ev.target.dataset.act === 'bill') {
       const key = ev.target.dataset.key, b = C.bills(state).find(x => x.key === key), on = ev.target.checked;
-      b.refs.forEach(i => { i.paid = on; }); commit(on ? 'Đã trả ' + fmt(b.total) + ' đ' : '');
+      b.refs.forEach(i => C.setPaid(i, on, Date.now())); commit(on ? 'Đã trả ' + fmt(b.total) + ' đ' : '');
       const box = $$('[data-act="bill"]').find(x => x.dataset.key === key); if (box) box.focus();
     }
     if (ev.target.dataset.act === 'paid') {
       const d = state.debts.find(x => x.id === ev.target.dataset.id), n = Number(ev.target.dataset.n);
-      d.items[n].paid = ev.target.checked; commit();
+      const was = Boolean(d.doneAt); C.setPaid(d.items[n], ev.target.checked, Date.now()); commit(was ? 'Đã đưa về Khoản nợ' : '');
       const box = $(`[data-act="paid"][data-id="${d.id}"][data-n="${n}"]`); if (box) box.focus();
     }
     if (ev.target.id === 'file' && ev.target.files[0]) { ev.target.files[0].text().then(unpackData).then(restore, e => toast(e.message)); ev.target.value = ''; }
@@ -883,10 +966,13 @@
   window.addEventListener('storage', ev => { if (ev.key === KEY && ev.newValue) { try { state = C.cleanState(JSON.parse(ev.newValue)); if (dlg.open) dlg.close(); render(); } catch (e) { /* bỏ qua */ } } });
   view.addEventListener('toggle', ev => { const id = ev.target.dataset && ev.target.dataset.debt; if (id) openDebts[ev.target.open ? 'add' : 'delete'](id); }, true);
   let seenDay = today();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== seenDay) { if (ym === C.monthOf(seenDay)) ym = C.monthOf(today()); seenDay = today(); render(); } });
+  // Dọn khoản đã trả quá 1 ngày khi mở lại app, và định kỳ nếu app mở lâu.
+  const tidy = () => { if (C.settle(state, Date.now()).changed) { save(); render(); } };
+  setInterval(tidy, 600000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tidy(); if (!document.hidden && today() !== seenDay) { if (ym === C.monthOf(seenDay)) ym = C.monthOf(today()); seenDay = today(); render(); } });
 
   state = load();
-  const upgraded = [C.addBillingRules(state), C.addFees(state), C.fixSeasy(state)].some(Boolean);
+  const upgraded = [C.addBillingRules(state), C.addFees(state), C.fixSeasy(state), C.settle(state, Date.now()).changed].some(Boolean);
   if (upgraded && !startNote) save();
   ym = C.monthOf(today());
   render();
