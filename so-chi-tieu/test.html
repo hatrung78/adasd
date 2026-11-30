@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<title>Test tính toán</title>
+<body>
+<pre id="out"></pre>
+<script src="calc.js"></script>
+<script>
+const results = [];
+const eq = (name, got, want) => results.push([JSON.stringify(got) === JSON.stringify(want), name, got, want]);
+const throws = (name, fn) => { let ok = false; try { fn(); } catch (e) { ok = true; } results.push([ok, name, ok, true]); };
+const C = Calc;
+
+eq('35k', C.parseMoney('35k'), 35000);
+eq('2tr6', C.parseMoney('2tr6'), 2600000);
+eq('2tr65', C.parseMoney('2tr65'), 2650000);
+eq('1,5tr', C.parseMoney('1,5tr'), 1500000);
+eq('1.5 triệu', C.parseMoney('1.5 triệu'), 1500000);
+eq('1.500.000 đ', C.parseMoney('1.500.000 đ'), 1500000);
+eq('trống', C.parseMoney(''), 0);
+eq('chữ', C.parseMoney('abc'), NaN);
+eq('số âm không nhận', C.parseMoney('-5'), NaN);
+
+eq('cộng tháng qua năm', C.addMonths('2026-12', 1), '2027-01');
+eq('trừ tháng qua năm', C.addMonths('2027-01', -1), '2026-12');
+eq('tháng 2 nhuận', C.daysInMonth('2028-02'), 29);
+
+const ins = C.splitInstallments(1000000, 3, '2026-12');
+eq('chia kỳ đủ tổng', C.sum(ins.map(i => i.amount)), 1000000);
+eq('chia kỳ tháng', ins.map(i => i.month), ['2026-12', '2027-01', '2027-02']);
+
+const s = C.defaults();
+s.months['2026-12'] = { incomes: [{ name: 'Lương', amount: 10000000 }], saving: 4000000 };
+s.debts = [{ id: 'd1', name: 'A', items: [{ month: '2026-12', amount: 265000, paid: false }, { month: '2027-01', amount: 100000, paid: false }] },
+           { id: 'd2', name: 'B', items: [{ month: '2026-12', amount: 2000000, paid: true }] }];
+let r = C.summary(s, '2026-12', '2026-11-30');
+eq('ngân sách', r.budget, 3735000);
+eq('tháng tới đủ 31 ngày', r.daysLeft, 31);
+eq('mỗi ngày', r.perDay, 120483);
+
+s.expenses = [
+  { id: 'e1', date: '2026-12-01', note: '', cat: 'c1', src: 's1', amount: 35000, need: 'can' },
+  { id: 'e2', date: '2026-12-01', note: '', cat: 'c2', src: 's2', amount: 80000, need: 'can' },
+  { id: 'e3', date: '2026-12-01', note: '', cat: 'c4', src: 's4', amount: 200000, need: 'muon' },
+  { id: 'e4', date: '2027-01-01', note: '', cat: 'c1', src: 's1', amount: 99000, need: 'can' }
+];
+r = C.summary(s, '2026-12', '2026-12-01');
+eq('đã tiêu không gồm trả sau', r.spentCash, 115000);
+eq('trả sau', r.spentLater, 200000);
+eq('còn lại', r.left, 3620000);
+eq('mức ngày chốt từ đầu ngày', r.perDay, 120483);
+eq('hôm nay còn', r.leftToday, 5483);
+eq('tháng cũ hết ngày', C.summary(s, '2026-12', '2027-01-05').daysLeft, 0);
+eq('chưa có kế hoạch', C.summary(s, '2027-01', '2027-01-05').hasPlan, false);
+eq('theo danh mục', C.byCategory(s, '2026-12')[3].spent, 200000);
+eq('cần/muốn', C.byNeed(s, '2026-12'), { can: 115000, muon: 200000 });
+eq('6 tháng', C.lastMonths(s, '2027-01', 2), [{ month: '2026-12', total: 315000 }, { month: '2027-01', total: 99000 }]);
+eq('nợ còn', C.debtTotals(s.debts[0]).left, 365000);
+
+const b = C.defaults();
+b.months['2026-11'] = { incomes: [{ name: 'Lương', amount: 11000000 }], saving: 4000000 };
+b.debts = [{ id: 'd1', name: 'A', items: [{ month: '2026-11', amount: 9303000, paid: false }] }];
+r = C.summary(b, '2026-11', '2026-11-30');
+eq('thiếu', r.shortage, 2303000);
+eq('tiết kiệm tối đa', r.maxSaving, 1697000);
+eq('ngày cuối tháng còn 1', r.daysLeft, 1);
+eq('âm thì mỗi ngày là 0', r.perDay, 0);
+
+eq('nhập lại y nguyên', C.cleanState(JSON.parse(JSON.stringify(s))), s);
+throws('chặn phiên bản lạ', () => C.cleanState({ v: 9 }));
+throws('chặn số tiền chữ', () => { const x = JSON.parse(JSON.stringify(s)); x.expenses[0].amount = '35000'; C.cleanState(x); });
+throws('chặn mã chứa HTML', () => { const x = JSON.parse(JSON.stringify(s)); x.cats[0].id = '"><img>'; C.cleanState(x); });
+throws('chặn ngày sai', () => { const x = JSON.parse(JSON.stringify(s)); x.expenses[0].date = '2026-02-31'; C.cleanState(x); });
+
+const bad = results.filter(x => !x[0]);
+document.getElementById('out').textContent = `${results.length - bad.length}/${results.length} đạt\n` +
+  bad.map(x => `SAI ${x[1]}: ra ${JSON.stringify(x[2])}, cần ${JSON.stringify(x[3])}`).join('\n');
+</script>
