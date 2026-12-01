@@ -1,6 +1,6 @@
 // Cất các file của app vào máy để mở được khi không có mạng.
 // Sửa file nào thì tăng số phiên bản, nếu không máy vẫn dùng bản cũ.
-const CACHE = 'so-chi-tieu-17';
+const CACHE = 'so-chi-tieu-18';
 const FILES = ['./', 'styles.css', 'calc.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

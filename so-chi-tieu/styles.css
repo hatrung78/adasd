@@ -3,6 +3,7 @@
   --main: #2459c9; --main-ink: #ffffff; --soft: #e6ecf8; --main-text: #1d4bb0;
   --bad: #b3361f; --bad-soft: #fbe7e2; --good: #2f7347; --warm: #c9822a;
   --r: 18px; --nav: 64px;
+  --k1: #c9822a; --k2: #1c7a45; --k3: #2459c9; --k4: #878f9e;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -10,6 +11,7 @@
     --bg: #111318; --card: #1b1e25; --ink: #eceef2; --dim: #9aa2b0; --line: #2d323c;
     --main: #7ea6ff; --main-ink: #0c1a38; --soft: #253150; --main-text: #a9c3ff;
     --bad: #ff8f76; --bad-soft: #3a211c; --good: #83cf9d; --warm: #e0a75c;
+    --k1: #d68a35; --k2: #17856a; --k3: #5b8def; --k4: #b3bac6;
     color-scheme: dark;
   }
 }
@@ -46,19 +48,14 @@ main { max-width: 680px; margin: 0 auto; padding: 8px 16px 16px; display: grid; 
 .hero p { margin: 0; max-width: 34ch; }
 .ring { width: min(220px, 66vw); height: auto; stroke: none; }
 .ring circle { fill: none; stroke: var(--soft); stroke-width: 16; }
-.ring .arc { stroke: var(--main); stroke-linecap: round; }
-.ring.over .arc { stroke: var(--bad); }
+.ring .arc { stroke-linecap: butt; }
+.ring .arc.k1 { stroke: var(--k1); } .ring .arc.k2 { stroke: var(--k2); } .ring .arc.k3 { stroke: var(--k3); } .ring .arc.k4 { stroke: var(--k4); }
 .ring text { fill: var(--ink); text-anchor: middle; }
 .ring .val { font-size: 34px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .ring .val.long { font-size: 29px; }
 .ring .val.xlong { font-size: 23px; }
 .ring.over .val { fill: var(--bad); }
 .ring .lbl { font-size: 14px; fill: var(--dim); }
-.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; border-top: 1px solid var(--line); padding-top: 14px; margin-top: 4px; }
-.trio div { display: grid; gap: 2px; }
-.trio div + div { border-left: 1px solid var(--line); }
-.trio b { font-size: 18px; }
-.trio span { font-size: 13px; color: var(--dim); }
 .banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: var(--r); background: var(--soft); color: var(--main-text); padding: 14px 16px; min-height: 50px; text-align: left; }
 .ico { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--soft); color: var(--main-text); display: grid; place-items: center; font-weight: 650; }
 .ico svg { width: 21px; height: 21px; stroke-width: 1.8; }
@@ -161,7 +158,7 @@ input[type=date] { -webkit-appearance: none; appearance: none; text-align: left;
 
 .figure { margin: 2px 0 12px; font-size: 30px; font-weight: 750; letter-spacing: -.02em; line-height: 1.2; }
 .stack { display: flex; gap: 3px; height: 14px; border-radius: 7px; overflow: hidden; margin-bottom: 8px; }
-.k1 { background: var(--warm); } .k2 { background: var(--good); } .k3 { background: var(--main); }
+.dot.k1, .stack .k1 { background: var(--k1); } .dot.k2, .stack .k2 { background: var(--k2); } .dot.k3, .stack .k3 { background: var(--k3); } .dot.k4 { background: var(--k4); }
 .card > .note { margin: 8px 0 12px; }
 .card > .rows + .btn { margin-top: 8px; }
 
@@ -279,3 +276,4 @@ dialog { scrollbar-width: thin; }
 .hist-month { display: flex; justify-content: space-between; gap: 12px; margin: 14px 0 2px; font-size: 14px; color: var(--dim); font-weight: 600; }
 .hist { border-top: 1px solid var(--line); }
 .hist .row { padding: 7px 0 7px 12px; font-size: 15px; }
+.legend { width: 100%; text-align: left; border-top: 1px solid var(--line); padding-top: 6px; }

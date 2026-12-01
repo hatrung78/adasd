@@ -256,28 +256,36 @@
   const pages = {
     home() {
       const s = C.summary(state, ym, today());
-      const over = s.hasPlan && (s.shortage > 0 || s.left < 0 || (s.isCurrent && s.leftToday < 0));
-      let label, value = null, sub = '', act = '';
+      const over = s.hasPlan && s.left < 0;
+      let label = 'còn lại', value = null, sub = '', act = '';
       if (!s.hasPlan) {
         label = 'Chưa có kế hoạch';
-        sub = 'Nhập lương và số muốn tiết kiệm để biết mỗi ngày được tiêu bao nhiêu.';
+        sub = 'Nhập lương và số muốn tiết kiệm để biết tháng này còn lại bao nhiêu.';
         act = '<button class="btn primary" data-go="plan">Lập kế hoạch</button>';
-      } else if (s.shortage) {
-        label = 'kế hoạch thiếu'; value = s.shortage;
-        sub = `Trả nợ xong để dành được tối đa ${fmt(s.maxSaving)} đ, kế hoạch đang là ${fmt(s.saving)} đ.`;
-        act = '<button class="btn" data-go="plan">Sửa kế hoạch</button>';
       } else {
-        label = s.left < 0 ? 'vượt ngân sách' : s.isCurrent ? (s.leftToday < 0 ? 'vượt mức hôm nay' : 'còn hôm nay') : s.daysLeft ? 'mỗi ngày' : 'còn lại';
-        value = s.left < 0 ? -s.left : s.isCurrent ? Math.abs(s.leftToday) : s.daysLeft ? s.perDay : s.left;
-        if (s.isCurrent && s.left >= 0) sub = `Mức mỗi ngày ${fmt(s.perDay)} đ, còn ${s.daysLeft} ngày`;
+        value = Math.abs(s.left);
+        if (s.shortage) {
+          label = 'đang thiếu';
+          sub = `Trả nợ xong để dành được tối đa ${fmt(s.maxSaving)} đ, kế hoạch đang là ${fmt(s.saving)} đ.`;
+          act = '<button class="btn" data-go="plan">Sửa kế hoạch</button>';
+        } else if (over) label = 'vượt ngân sách';
+        else if (s.isCurrent) sub = s.leftToday < 0 ? `Hôm nay <b class="bad">vượt ${fmt(-s.leftToday)} đ</b> so với mức ${fmt(s.perDay)} đ mỗi ngày` : `Hôm nay còn ${fmt(s.leftToday)} đ. Mức ${fmt(s.perDay)} đ mỗi ngày, còn ${s.daysLeft} ngày`;
+        else if (s.daysLeft) sub = `Mức mỗi ngày ${fmt(s.perDay)} đ`;
       }
-      const used = !s.hasPlan ? 0 : s.shortage ? 1 : s.budget > 0 ? s.spentCash / s.budget : s.spentCash ? 1 : 0;
-      const R = 88, LEN = 2 * Math.PI * R;
+      // Vòng chia theo tiền đi đâu, giống thanh ở trang Kế hoạch; chỗ giữa là số còn lại.
+      const parts = s.hasPlan ? [['k1', 'Trả nợ', s.due], ['k2', 'Tiết kiệm', s.saving], ['k4', 'Đã tiêu', s.spentCash], ['k3', 'Còn lại', Math.max(0, s.left)]] : [];
+      const R = 88, LEN = 2 * Math.PI * R, shown = parts.filter(p => p[2] > 0), whole = C.sum(shown.map(p => p[2])), gap = shown.length > 1 ? 4 : 0;
+      let turn = 0;
+      const arcs = shown.map(([cls, name, v]) => {
+        const len = v / whole * LEN, from = turn;
+        turn += len;
+        return `<circle class="arc ${cls}" cx="110" cy="110" r="${R}" stroke-dasharray="${Math.max(2, len - gap).toFixed(1)} ${LEN.toFixed(1)}" transform="rotate(${((from + gap / 2) / LEN * 360 - 90).toFixed(2)} 110 110)"><title>${name}: ${fmt(v)} đ (${Math.round(v / whole * 100)}%)</title></circle>`;
+      }).join('');
       const ring = `<svg class="ring ${over ? 'over' : ''}" viewBox="0 0 220 220" role="img" aria-label="${esc(value === null ? label : `${label}: ${fmt(value)} đồng`)}">
-        <circle cx="110" cy="110" r="${R}"/>${used > 0 ? `<circle class="arc" cx="110" cy="110" r="${R}" stroke-dasharray="${(Math.min(1, used) * LEN).toFixed(1)} ${LEN.toFixed(1)}" transform="rotate(-90 110 110)"/>` : ''}
+        ${arcs || `<circle cx="110" cy="110" r="${R}"/>`}
         ${value === null ? `<text x="110" y="115" class="lbl">${esc(label)}</text>` : `<text x="110" y="112" class="val ${fmt(value).length > 9 ? 'xlong' : fmt(value).length > 7 ? 'long' : ''}">${fmt(value)}</text><text x="110" y="138" class="lbl">đ ${esc(label)}</text>`}</svg>`;
       const hero = `<section class="card hero">${ring}${sub ? `<p class="small dim">${sub}</p>` : ''}${act}
-        ${s.hasPlan && !s.shortage ? `<div class="trio"><div><b class="num">${short(s.budget)}</b><span>Ngân sách</span></div><div><b class="num">${short(s.spentCash)}</b><span>Đã tiêu ${Math.round(used * 100)}%</span></div><div><b class="num ${s.left < 0 ? 'bad' : ''}">${s.left < 0 ? '-' : ''}${short(Math.abs(s.left))}</b><span>Còn lại</span></div></div>` : ''}</section>`;
+        ${s.hasPlan ? `<div class="rows legend"><div class="row"><span>Thu nhập</span>${vnd(s.income)}</div>${parts.map(([cls, name, v]) => `<div class="row"><span><i class="dot ${cls}"></i>${name}</span>${cls === 'k3' ? `<b class="${over ? 'bad' : ''}">${vnd(s.left)}</b>` : vnd(v)}</div>`).join('')}</div>${s.spentLater ? `<p class="small dim">Mua trả sau thêm ${fmt(s.spentLater)} đ, đã xếp vào các kỳ trả ở mục Nợ.</p>` : ''}` : ''}</section>`;
       const cats = C.byCategory(state, ym).filter(c => c.spent || c.limit).sort((a, b) => b.spent - a.spent);
       const need = C.byNeed(state, ym);
       const last = C.lastMonths(state, ym, 6), max = Math.max(1, ...last.map(m => m.total));
@@ -292,13 +300,6 @@
         (unpaid.length ? `<button class="banner" data-go="debts"><span>${unpaid.length} khoản cần trả trong tháng${unpaid[0].date ? `<small>${esc(unpaid[0].debt.name)} ${dueText(unpaid[0].date)}</small>` : ''}</span><b>${vnd(C.sum(unpaid.map(d => d.item.amount)))}</b></button>` : '') +
         `<section class="card"><h2>Theo danh mục</h2>${cats.length ? cats.map(c => `<button class="cat" data-act="cat" data-id="${c.cat.id}" style="${hue(c.cat)}">${icon(c.cat)}<div class="grow"><div class="head"><span>${esc(c.cat.name)}</span><span class="${c.ratio > 1 ? 'bad' : ''}">${vnd(c.spent)}${c.limit ? `<span class="dim small"> / ${short(c.limit)}</span>` : ''}</span></div>${bar(c.limit ? c.ratio : c.spent / Math.max(1, s.spentAll), c.cat.name, c.limit)}${c.limit && c.ratio >= 0.8 ? `<small class="${c.ratio > 1 ? 'bad' : 'warmtext'}">${c.ratio > 1 ? `Vượt ${fmt(c.spent - c.limit)} đ` : `Còn ${fmt(c.limit - c.spent)} đ`}</small>` : ''}</div></button>`).join('') : '<p class="dim" style="margin:0 0 12px">Chưa có khoản chi nào.</p><button class="btn wide" data-act="add-expense">Ghi khoản đầu tiên</button>'}</section>` +
         (recent.length ? `<section class="card"><h2>Mới ghi</h2>${recent.map(e => expenseRow(e, true)).join('')}<button class="link" data-go="list">Xem cả tháng</button></section>` : '') +
-        (s.hasPlan ? `<details class="card"><summary>Tiền tháng này đi đâu</summary><div class="rows">
-          <div class="row"><span>Thu nhập</span>${vnd(s.income)}</div>
-          <div class="row"><span>Trả nợ trong tháng</span>${vnd(-s.due)}</div>
-          <div class="row"><span>Tiết kiệm</span>${vnd(-s.saving)}</div>
-          <div class="row"><span>Đã tiêu</span>${vnd(-s.spentCash)}</div>
-          <div class="row total ${s.left < 0 ? 'bad' : ''}"><span>Còn lại</span>${vnd(s.left)}</div></div>
-          ${s.spentLater ? `<p class="small dim" style="margin:8px 0 0">Mua trả sau thêm ${fmt(s.spentLater)} đ, đã xếp vào các kỳ trả ở mục Nợ.</p>` : ''}</details>` : '') +
         (need.can + need.muon ? `<section class="card"><h2>Cần và muốn</h2><div class="split" role="img" aria-label="Cần ${fmt(need.can)} đồng, muốn ${fmt(need.muon)} đồng"><i style="flex:${need.can}"></i><i style="flex:${need.muon}"></i></div><div class="head"><span><i class="dot"></i>Cần ${vnd(need.can)}</span><span><i class="dot alt"></i>Muốn ${vnd(need.muon)}</span></div></section>` : '') +
         (last.some(m => m.total) ? `<section class="card"><h2>6 tháng gần đây</h2><div class="chart">${last.map(m => `<div class="${m.month === ym ? 'now' : ''}"><span class="num">${m.total ? short(m.total) : ''}</span><i style="height:${Math.round(m.total / max * 90)}px"></i><span>T${Number(m.month.slice(5))}</span></div>`).join('')}</div></section>` : '');
     },
