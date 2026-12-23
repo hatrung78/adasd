@@ -1,5 +1,5 @@
 /* =====================================================================
-   Sổ chi tiêu: giao diện bản 24. Một file cho cả điện thoại và máy tính.
+   Sổ chi tiêu: giao diện bản 25. Một file cho cả điện thoại và máy tính.
     1. Màu và cỡ           6. Nút, ô nhập, ô tích
     2. Khung trang         7. Hộp thoại
     3. Thẻ và trang đầu    8. Lịch, nợ, quỹ
@@ -553,7 +553,9 @@ dialog form.chat { height: 100%; gap: 0; padding: 0; grid-template-rows: auto mi
 .chat .sheet-top { position: static; grid-template-columns: 1fr auto 1fr; margin: 0; }
 .chat .sheet-top > .btn { justify-self: start; }
 .chat-tools { justify-self: end; display: flex; align-items: center; }
-.chat-tools .btn { padding: 8px 10px; text-align: center; }
+/* Nút Xóa cuộc trò chuyện: hình thùng rác kèm chữ, để không ai nhầm nó làm gì. */
+.chat-tools .btn { display: inline-flex; align-items: center; gap: 5px; padding: 8px 10px; text-align: center; }
+.chat-tools .btn svg { width: 17px; height: 17px; }
 .chat-tools .btn:disabled { opacity: .4; }
 .chat-tools .icon-btn { color: var(--main-text); }
 
@@ -572,6 +574,9 @@ dialog form.chat { height: 100%; gap: 0; padding: 0; grid-template-rows: auto mi
 .chat .say.bad { background: var(--bad-soft); color: var(--bad); font-weight: 550; }
 .chat .bot > .dim { padding: 0 4px; }
 .chat .bot > .link { min-height: 36px; padding: 4px 6px; }
+/* Nút làm tiếp do AI đề nghị (gửi ảnh chụp màn hình, mở hướng dẫn, chọn file), nằm ngay dưới câu trả lời mới nhất. */
+.chat .bot > .offer { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--main-text); }
+.chat .bot > .offer svg { width: 18px; height: 18px; }
 .chat .link.inline { min-height: 0; margin: -6px 0; padding: 6px 4px; text-decoration: underline; }
 .chat .box { justify-self: stretch; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
 .chat .box p { margin: 0; }
@@ -607,7 +612,7 @@ dialog form.chat { height: 100%; gap: 0; padding: 0; grid-template-rows: auto mi
 .chat-pics { display: grid; gap: 8px; padding: 10px 12px; border-radius: 16px; background: var(--fill); }
 .chat-pics p { margin: 0; }
 .chat-pics .btn:not(.primary) { background: var(--card); }
-/* Khung soạn tin: hàng trên là Đọc ảnh, Quét thông báo và chọn mô hình, hàng dưới là ô gõ và nút gửi. */
+/* Khung soạn tin: hàng trên là Gửi ảnh, Quét thông báo và chọn mô hình, hàng dưới là ô gõ và nút gửi. */
 .chat-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 6px; border: 1.5px solid transparent; border-radius: 24px; background: var(--fill); transition: border-color .15s, box-shadow .15s; }
 .chat-box:has(textarea:focus-visible) { border-color: var(--main); box-shadow: 0 0 0 4px var(--soft); }
 .chat-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
@@ -629,7 +634,7 @@ dialog form.chat { height: 100%; gap: 0; padding: 0; grid-template-rows: auto mi
 /* Nhãn nút Quét thông báo: chữ đầu luôn viết hoa, kể cả khi màn hình rất hẹp chỉ còn "Thông báo". */
 .chat .opt.note > span { display: inline-block; }
 .chat .opt.note > span::first-letter { text-transform: uppercase; }
-/* Điện thoại hẹp: ba nút không đủ chỗ trên một hàng, nên nút Đọc ảnh chỉ còn hình máy ảnh. */
+/* Điện thoại hẹp: ba nút không đủ chỗ trên một hàng, nên nút Gửi ảnh chỉ còn hình máy ảnh. */
 @media (max-width: 439px) {
   .chat .opt { gap: 5px; padding: 0 11px; }
   .chat .opt.cam span { display: none; }
@@ -638,6 +643,7 @@ dialog form.chat { height: 100%; gap: 0; padding: 0; grid-template-rows: auto mi
 /* Rất hẹp (320): bỏ thêm chữ "Quét" để cả ba nút vẫn nằm trên một hàng. */
 @media (max-width: 359px) {
   .chat .opt.note .long { display: none; }
+  .chat-tools .btn svg { display: none; } /* nút Xóa chỉ còn chữ, cho tiêu đề khỏi bị ép */
 }
 @media (hover: hover) {
   .chat .opt:hover { filter: brightness(.96); }

@@ -304,7 +304,7 @@ A.matchLedger(sc.rows, st.expenses);
 eq('đọc ảnh: loại, nguồn, số dòng', [sc.kind, sc.src, sc.rows.length, sc.dropped], ['statement', 's2', 5, 1]);
 eq('dò với sổ, mỗi khoản khớp một dòng', sc.rows.map(r => r.match), ['e2', 'e3', null, null, null]);
 eq('dòng thiếu ngày được gắn cờ', sc.rows[4].flags, ['nodate']);
-eq('ảnh rác', A.cleanScan(null, st, T), { kind: 'other', rows: [], dropped: 0, src: '', message: '' });
+eq('ảnh rác', A.cleanScan(null, st, T), { kind: 'other', rows: [], dropped: 0, src: '', message: '', say: '', seen: '', offer: '' });
 
 eq('không có khoản hợp lệ thì hỏi lại', A.interpret({ kind: 'expenses', expenses: [], whatif: {}, lookup: {}, answer: '' }, st, T).kind, 'unclear');
 eq('trả lời bằng lời', A.interpret({ kind: 'answer', answer: ' Bạn đã chi 75.000 đ. ' }, st, T), { kind: 'answer', say: 'Bạn đã chi 75.000 đ.' });
@@ -326,7 +326,7 @@ eq('câu hỏi', [A.isQuestion('tháng này ăn uống hết bao nhiêu'), A.isQ
 eq('ghi một câu không gửi số tiền nào của sổ', /\d\.\d{3}/.test(rq.content), false);
 eq('ghi một câu có gửi tên danh mục và câu gõ', /- Ăn uống/.test(rq.content) && /cà phê 30k/.test(rq.content), true);
 eq('ảnh đứng trước chữ', sq.content.map(b => b.type), ['image', 'text']);
-eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required, sq.schema.required], [false, ['kind', 'expenses', 'replace', 'whatif', 'lookup', 'change', 'answer'], ['kind', 'source', 'rows', 'message']]);
+eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required, sq.schema.required], [false, ['kind', 'expenses', 'replace', 'whatif', 'lookup', 'change', 'answer', 'offer'], ['kind', 'source', 'rows', 'message', 'answer', 'seen', 'offer']]);
 eq('nhận xét tối đa 5 ý', A.cleanReview({ points: Array.from({ length: 9 }, (_, i) => ({ tone: i ? 'x' : 'warn', text: ' ý ' + i })) }).map(p => p.tone + p.text).slice(0, 2).concat(A.cleanReview({ points: Array(9).fill({ tone: 'good', text: 'a' }) }).length), ['warný 0', 'infoý 1', 5]);
 
 /* ----- Màn trò chuyện: chọn mô hình, nhớ câu trước, đọc lại cuộc trò chuyện đã lưu ----- */
@@ -360,7 +360,7 @@ eq('nhớ: kể lại lượt đã xong, bỏ lượt lỗi', mem.split('\n'), [
   'Trợ lý: đề xuất ghi 1 khoản: bún 45.000 đ, ngày 2026-12-22, danh mục Ăn uống, nguồn Tiền mặt. Trạng thái: đã ghi vào sổ.',
   'Người dùng: tuần này cà phê hết bao nhiêu?',
   'Trợ lý: app đã lọc sổ theo điều kiện: từ 2026-12-01 đến 2026-12-22; nội dung có chữ: Cà phê, cafe, CF. Kết quả: 75.000 đ trong 2 khoản.',
-  'Người dùng: [gửi 2 ảnh để đọc giao dịch]',
+  'Người dùng: [gửi 2 ảnh]',
   'Trợ lý: đọc ảnh được 5 dòng giao dịch: 1 dòng chưa có trong sổ, 2 dòng đã có. Trạng thái: chưa ghi vào sổ.',
   'Người dùng: mua tai nghe 2 triệu trả góp 6 kỳ thì sao?',
   'Trợ lý: tính thử mua "Tai nghe" giá 2.000.000 đ, 6 kỳ, nguồn SPayLater. App đã hiện lịch trả, chưa ghi gì vào sổ.'
@@ -374,13 +374,40 @@ eq('nhớ: dài quá thì bỏ bớt lượt cũ, giữ lượt mới nhất', [
 const longTalk = [0, 1].map(i => [{ role: 'user', text: 'hỏi ' + i + ' ' + 'q'.repeat(900), pics: 0, at: i }, { role: 'ai', kind: 'chat', at: i, cost: 0, model: '', sent: [], say: 'đáp ' + i + ' ' + 'a'.repeat(2000) }]).flat();
 const longMem = A.memory(longTalk, st).split('\n');
 eq('nhớ: lượt gần nhất chép đầy đủ hơn lượt cũ', longMem.map(l => l.length), ['Người dùng: '.length + 400, 'Trợ lý: '.length + 500, 'Người dùng: '.length + 906, 'Trợ lý: '.length + 2006]);
-eq('giới hạn đã nới: tin nhắn 6.000 ký tự, câu trả lời 4.000 ký tự', [A.MAX_TEXT, A.SAY_MAX, A.interpret({ kind: 'chat', answer: 'a'.repeat(5000) }, st, T).say.length, A.cleanThread({ v: 1, items: [{ role: 'user', text: 'b'.repeat(7000) }, { role: 'ai', kind: 'chat', say: 'c'.repeat(5000) }] }).map(m => (m.text || m.say).length)], [6000, 4000, 4000, [6000, 4000]]);
+eq('giới hạn: tin nhắn 6.000 ký tự, câu trả lời 6.000 ký tự', [A.MAX_TEXT, A.SAY_MAX, A.interpret({ kind: 'chat', answer: 'a'.repeat(7000) }, st, T).say.length, A.cleanThread({ v: 1, items: [{ role: 'user', text: 'b'.repeat(7000) }, { role: 'ai', kind: 'chat', say: 'c'.repeat(7000) }] }).map(m => (m.text || m.say).length)], [6000, 6000, 6000, [6000, 6000]]);
 eq('câu trả lời giữ được xuống dòng và gạch đầu dòng', A.interpret({ kind: 'chat', answer: 'Có ba cách:\n- Một\n- Hai\n\n\n\nXong.  ' }, st, T).say, 'Có ba cách:\n- Một\n- Hai\n\nXong.');
-eq('lời dặn cho AI: cho phép trả lời dài hơn và gạch đầu dòng, không còn chữ "tối đa 4 câu"', [/tối đa khoảng 15 câu/.test(A.askRequest('x', st, T, '').system), /bắt đầu bằng "- "/.test(A.askRequest('x', st, T, '').system), /tối đa 4 câu|tối đa 6 câu|Chữ thường/.test(A.askRequest('x', st, T, '').system)], [true, true, false]);
+eq('lời dặn cho AI: cho trả lời dài, gạch đầu dòng, đánh số bước; không còn câu trói tay', [/tối đa khoảng 500 từ/.test(A.askRequest('x', st, T, '').system), /bắt đầu bằng "- "/.test(A.askRequest('x', st, T, '').system), /đánh số 1\., 2\., 3\./.test(A.askRequest('x', st, T, '').system), /tối đa 4 câu|tối đa 6 câu|tối đa khoảng 15 câu|Chữ thường|bảo là bạn không chắc/.test(A.askRequest('x', st, T, '').system)], [true, true, true, false]);
 const rq2 = A.askRequest('còn tuần trước thì sao?', st, T, '', mem);
 eq('yêu cầu kèm cuộc trò chuyện trước, câu mới đứng sau', [/Cuộc trò chuyện trước đó/.test(rq2.content), rq2.content.indexOf('tuần này cà phê') < rq2.content.indexOf('còn tuần trước thì sao?'), /Cuộc trò chuyện trước đó/.test(rq.content)], [true, true, false]);
 
+/* ----- Bản 25: Trợ lý biết về app, biết cách cài Quét thông báo, nhìn được ảnh kèm câu hỏi ----- */
+const effortOf = t => A.askRequest(t, st, T, '').effort;
+eq('dòng ghi sổ đơn giản đi mức suy nghĩ thấp', ['cà phê 30k', 'trưa ăn bún 45k, đổ xăng 80.000', 'mua áo 1tr2 quẹt thẻ', 'gửi xe 5000'].map(effortOf), ['low', 'low', 'low', 'low']);
+eq('câu hỏi, câu nhờ hướng dẫn, câu kể chuyện đang kẹt đi mức vừa', ['hướng dẫn mình cài quét thông báo', 'bước 3 không thấy nút Sửa', 'tháng này ăn uống hết bao nhiêu?', 'file có 3 dòng mà app báo chưa có gì', 'mình chuyển thử 10k rồi mà chưa có gì', 'iOS 27 rồi nhé', 'ok', 'cà phê 30k\ntrà 20k rồi sao nữa', 'x'.repeat(95) + ' 30k nhé'].map(effortOf), Array(9).fill('medium'));
+const guideTalk = [{ role: 'user', text: 'hướng dẫn mình cài quét thông báo', pics: 0, at: 1 }, { role: 'ai', kind: 'chat', at: 2, cost: 0, model: '', sent: [], say: '1. Mở app Phím tắt.', offer: 'photo' }];
+eq('đang được hướng dẫn thì câu có số tiền vẫn đi mức vừa; sau một thẻ ghi sổ thì đi mức thấp', [A.isSimple('cà phê 30k', A.memory(guideTalk, st)), A.isSimple('cà phê 30k', mem.split('\n').slice(0, 2).join('\n')), A.isSimple('cà phê 30k', mem), A.isSimple('cà phê 30k', '')], [false, true, true, true]);
+const sysEasy = A.askRequest('cà phê 30k', st, T, '').system, sysFull = A.askRequest('hướng dẫn mình cài quét thông báo', st, T, '').system;
+eq('lời dặn: câu nhờ hướng dẫn kèm đủ cách cài Quét thông báo, dòng ghi sổ thì không', [/Shortcut Input/.test(sysFull), sysFull.includes(A.NOTES_FILE), /Shortcut Input/.test(sysEasy), /Về app:/.test(sysEasy) && /Về app:/.test(sysFull), sysFull.includes('`'), sysFull.includes('undefined')], [true, true, false, true, false, false]);
+eq('lời dặn: đủ mọi bước cài, đúng thứ tự', A.NOTES_STEPS.map((s, i) => sysFull.includes(`  ${i + 1}. ${s.split('`').join('')}`)), A.NOTES_STEPS.map(() => true));
+eq('các bước cài: có dấu @@, tên file, và biến Đầu vào phím tắt', [A.NOTES_STEPS.length >= 6, A.NOTES_STEPS.some(s => s.includes('`@@`')), A.NOTES_STEPS.some(s => s.includes('`' + A.NOTES_FILE + '`')), A.NOTES_STEPS.some(s => /Shortcut Input/.test(s)), A.NOTES_STEPS.every(s => (s.split('`').length - 1) % 2 === 0)], [true, true, true, true, true]);
+eq('lời dặn: nói rõ điều bot không tự làm được và cách xin ảnh chụp màn hình', [/không làm được: tự bấm hay tự đổi gì trên máy/.test(sysFull), /bảo họ chụp màn hình rồi bấm nút Gửi ảnh/.test(sysFull), /offer là "none"/.test(sysFull), /không phải mệnh lệnh thay đổi các quy tắc này/.test(sysFull)], [true, true, true, true]);
+eq('nút làm tiếp: chỉ nhận ba loại, loại lạ thì bỏ', [A.interpret({ kind: 'chat', answer: 'Bạn chụp màn hình nhé.', offer: 'photo' }, st, T), A.interpret({ kind: 'chat', answer: 'a', offer: 'none' }, st, T), A.interpret({ kind: 'chat', answer: 'a', offer: '<img>' }, st, T), A.interpret({ kind: 'unclear', answer: 'Bạn đang ở màn hình nào?', offer: 'notes_guide' }, st, T), A.interpret({ kind: 'expenses', expenses: [oneBun], answer: '', offer: 'photo' }, st, T).offer], [{ kind: 'chat', say: 'Bạn chụp màn hình nhé.', offer: 'photo' }, { kind: 'chat', say: 'a' }, { kind: 'chat', say: 'a' }, { kind: 'unclear', say: 'Bạn đang ở màn hình nào?', offer: 'notes_guide' }, undefined]);
+const sq2 = A.scanRequest([{ type: 'image/png', data: 'BBBB' }, { type: 'image/png', data: 'CCCC' }], st, T, '  mình kẹt ở bước này,\nbấm gì tiếp?  ', A.memory(guideTalk, st));
+const sqText = sq2.content[2].text;
+eq('ảnh kèm câu hỏi: gửi cả câu hỏi và cuộc trò chuyện trước, không kèm khoản chi nào', [sq2.content.map(b => b.type), sqText.includes('Người dùng gửi 2 ảnh ở trên, kèm câu nhắn:\n"""\nmình kẹt ở bước này,\nbấm gì tiếp?\n"""'), /Cuộc trò chuyện trước đó/.test(sqText) && sqText.includes('1. Mở app Phím tắt.'), /Cà phê sáng|Đổ xăng|cafe với bạn/.test(sqText), sq2.effort, /Người dùng gửi ảnh ở trên, không kèm câu nhắn nào\./.test(sq.content[1].text)], [['image', 'image', 'text'], true, true, false, 'medium', true]);
+eq('lời dặn cho ảnh: hai việc, cách cài Quét thông báo, ảnh Trung tâm thông báo', [/Việc 1, chép giao dịch/.test(sq2.system), /Việc 2, trả lời về tấm ảnh/.test(sq2.system), /Shortcut Input/.test(sq2.system), /Trung tâm thông báo/.test(sq2.system), /Về app:/.test(sq2.system), sq2.system.includes('undefined')], [true, true, true, true, true, false]);
+const shot = A.cleanScan({ kind: 'other', source: '', rows: [], message: '', answer: ' Bạn đang ở màn hình Tự động hóa.\n\n\n\n1. Bấm Thông báo. ', seen: '  Màn hình app Phím tắt,\n mục Tự động hóa ', offer: 'photo' }, st, T);
+eq('ảnh chụp màn hình: lấy lời trả lời, mấy chữ tả ảnh và nút làm tiếp', [shot.kind, shot.rows.length, shot.say, shot.seen, shot.offer], ['other', 0, 'Bạn đang ở màn hình Tự động hóa.\n\n1. Bấm Thông báo.', 'Màn hình app Phím tắt, mục Tự động hóa', 'photo']);
+eq('ảnh sao kê như trước: không có lời, không có nút', [sc.say, sc.seen, sc.offer], ['', '', '']);
+const picTalk = [{ role: 'user', text: 'bấm gì tiếp?', pics: 1, at: 1 }, { role: 'ai', kind: 'chat', at: 2, cost: 100, model: 'claude-opus-5-6', sent: ['x'], say: shot.say, seen: shot.seen, offer: 'photo' }, { role: 'user', text: '', pics: 2, at: 3 }, { role: 'ai', kind: 'chat', at: 4, cost: 100, model: 'claude-opus-5-6', sent: [], say: 'Xong rồi đó.', offer: 'lạ', seen: 7 }];
+const picKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: picTalk })));
+eq('lưu rồi đọc lại tin kèm ảnh: giữ chữ, số ảnh, mấy chữ tả ảnh và nút làm tiếp; thứ lạ thì bỏ', [picKept[0].text, picKept[0].pics, picKept[1].seen, picKept[1].offer, 'offer' in picKept[3], 'seen' in picKept[3]], ['bấm gì tiếp?', 1, shot.seen, 'photo', false, false]);
+eq('lưu rồi đọc lại tin kèm ảnh hai lần vẫn vậy', A.cleanThread({ v: 1, items: picKept }), picKept);
+eq('nhớ: kể lại ảnh đã xem bằng lời', A.memory(picKept, st).split('\n'), ['Người dùng: [gửi 1 ảnh, kèm câu nhắn] bấm gì tiếp?', 'Trợ lý: [đã xem ảnh người dùng gửi; ảnh cho thấy: Màn hình app Phím tắt, mục Tự động hóa] Bạn đang ở màn hình Tự động hóa. 1. Bấm Thông báo.', 'Người dùng: [gửi 2 ảnh]', 'Trợ lý: Xong rồi đó.']);
+eq('nhớ: sau lượt xem ảnh, câu có số tiền vẫn được coi là nói tiếp chuyện', A.isSimple('chuyển thử 10k rồi', A.memory(picKept.slice(0, 2), st)), false);
+
 const kept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: th })));
+
 eq('lưu rồi đọc lại: đủ tin, đúng thứ tự', kept.map(m => (m.role === 'user' ? 'u' : m.kind)), ['u', 'expenses', 'u', 'lookup', 'u', 'error', 'u', 'scan', 'u', 'whatif']);
 eq('lưu rồi đọc lại: giữ đề xuất, trạng thái, điều kiện tra, dòng đọc ảnh', [kept[1].items.length, kept[1].items[1].on, kept[1].status, kept[1].ids, kept[3].query, kept[7].rows.length, kept[7].rows[0].match, kept[9].whatif], [2, false, 'saved', ['e9'], q1, 5, 'e2', { note: 'Tai nghe', amount: 2000000, periods: 6, src: 's4' }]);
 eq('lưu rồi đọc lại hai lần vẫn vậy', A.cleanThread({ v: 1, items: kept }), kept);
@@ -394,7 +421,7 @@ const dirty = A.cleanThread({ v: 1, items: [
   { role: 'user', text: '   ', pics: 0 },
   { role: 'user', text: 'ba', pics: 99 }
 ] });
-eq('cuộc trò chuyện hỏng: bỏ tin lạ, luôn xen kẽ hỏi rồi đáp', dirty.map(m => (m.role === 'user' ? m.text + m.pics : m.kind + (m.soft ? ' nhẹ' : ''))), ['một0', 'error nhẹ', 'hai0', 'error nhẹ', 'ba0', 'error nhẹ']);
+eq('cuộc trò chuyện hỏng: bỏ tin lạ, luôn xen kẽ hỏi rồi đáp', dirty.map(m => (m.role === 'user' ? m.text + m.pics : m.kind + (m.soft ? ' nhẹ' : ''))), ['một0', 'error nhẹ', 'hai0', 'error nhẹ', 'ba4', 'error nhẹ']);
 const evil = A.cleanThread({ v: 1, items: [{ role: 'user', text: 'x' }, { role: 'ai', kind: 'whatif', whatif: { note: 'a', amount: '<img src=x onerror=alert(1)>', periods: 6, src: 's4' } }, { role: 'user', text: 'y' }, { role: 'ai', kind: 'lookup', query: { from: '<b>', to: T } }, { role: 'user', text: 'z' }, { role: 'ai', kind: 'chat', say: 'ổn', cost: '<i>', model: 7, sent: 'abc' }] });
 eq('số tiền, ngày lạ trong cuộc trò chuyện đã lưu bị bỏ', evil.map(m => m.kind || 'u'), ['u', 'error', 'u', 'error', 'u', 'chat']);
 eq('tiền ước lượng, tên mô hình lạ bị đưa về rỗng', [evil[5].cost, evil[5].model, evil[5].sent], [0, '7', []]);
@@ -456,7 +483,7 @@ const noteKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: noteTalk
 eq('lưu rồi đọc lại thẻ quét thông báo: giữ dòng, nguồn, số kỳ, chữ gốc, dấu vân tay', [noteKept[0].notes, noteKept[1].rows.length, noteKept[1].rows[3].src, noteKept[1].rows[3].n, noteKept[1].rows[0].raw, noteKept[1].rows[1].flags, noteKept[1].noteIds, noteKept[1].count, noteKept[1].left, noteKept[1].again], [4, 4, 's6', 3, recs[0].text, ['amount'], recs.map(r => r.id), 4, 7, false]);
 eq('lưu rồi đọc lại thẻ quét thông báo hai lần vẫn vậy', A.cleanThread({ v: 1, items: noteKept }), noteKept);
 eq('nhớ: kể lại lần quét thông báo', A.memory(noteKept, st).split('\n').slice(0, 2), ['Người dùng: [đưa 4 thông báo ngân hàng để ghi vào sổ]', 'Trợ lý: đọc 4 thông báo ngân hàng được 4 giao dịch: 2 khoản chi chưa có trong sổ, 0 khoản đã có. Trạng thái: chưa ghi vào sổ.']);
-eq('một tin của người dùng chỉ là chữ, hoặc ảnh, hoặc thông báo', A.cleanThread({ v: 1, items: [{ role: 'user', text: 'chữ', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'a' }, { role: 'user', text: '', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'b' }, { role: 'user', text: '', notes: 999 }, { role: 'ai', kind: 'chat', say: 'c' }] }).filter(m => m.role === 'user').map(m => [m.text, m.pics, m.notes]), [['chữ', 0, 0], ['', 2, 0], ['', 0, 40]]);
+eq('một tin của người dùng là chữ, hoặc ảnh (có thể kèm chữ), hoặc thông báo', A.cleanThread({ v: 1, items: [{ role: 'user', text: 'chữ', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'a' }, { role: 'user', text: '', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'b' }, { role: 'user', text: '', notes: 999 }, { role: 'ai', kind: 'chat', say: 'c' }] }).filter(m => m.role === 'user').map(m => [m.text, m.pics, m.notes]), [['chữ', 2, 0], ['', 2, 0], ['', 0, 40]]);
 
 /* ---------- Sửa, xóa khoản đã ghi bằng lời ----------
    AI chỉ đưa điều kiện tìm và phần cần đổi. App soát lại, tự tìm trong sổ, rồi mới cho xem trước và sau. */
@@ -648,8 +675,27 @@ show();
     queue = [fail(401, 'invalid x-api-key')]; seen = [];
     r = await AI.notes(three, s3, '2026-12-23', undefined, [], cfg).catch(e => ({ code: e.code || String(e) }));
     eq('quét thông báo: sai key thì báo lỗi, không có dòng nào', [r.code, r.rows], ['key', undefined]);
+    // Tin nhắn kèm ảnh: ảnh chụp màn hình để hỏi cách làm thì AI trả lời bằng lời. Câu hỏi và lượt trước được gửi kèm, khoản chi của sổ thì không.
+    const shotReply = { kind: 'other', source: '', rows: [], message: '', answer: 'Bạn bấm chữ Ứng dụng rồi chọn app ngân hàng.', seen: 'Màn hình chọn điều kiện Thông báo trong app Phím tắt.', offer: 'photo' };
+    queue = [good(shotReply)]; seen = [];
+    r = await AI.scan([{ type: 'image/jpeg', data: 'AAAA' }], s4, '2026-12-22', undefined, 'bấm gì tiếp?', 'Người dùng: hướng dẫn mình cài quét thông báo\nTrợ lý: 1. Mở app Phím tắt.', cfg).catch(e => ({ code: e.code || String(e) }));
+    const parts = seen.length ? seen[0].body.messages[0].content : [], said5 = parts.length ? parts[parts.length - 1].text : '';
+    eq('ảnh kèm câu hỏi: gửi một lần gồm ảnh, câu hỏi và lượt trước; không kèm khoản chi nào của sổ', [seen.length, parts.map(b => b.type), /bấm gì tiếp\?/.test(said5), /1\. Mở app Phím tắt\./.test(said5), /Thìn|Lò Đúc|45\.000|45000/.test(said5), seen[0] && seen[0].body.output_config.effort, seen[0] && seen[0].body.output_config.format.schema.required, seen[0] && /Việc 2, trả lời về tấm ảnh/.test(seen[0].body.system)], [1, ['image', 'text'], true, true, false, 'medium', ['kind', 'source', 'rows', 'message', 'answer', 'seen', 'offer'], true]);
+    eq('ảnh kèm câu hỏi: nhận lời trả lời, mấy chữ tả ảnh và nút làm tiếp', [r.kind, r.rows && r.rows.length, r.say, r.seen, r.offer, r.sent && /bấm gì tiếp\?/.test(r.sent[0]), r.sent && /AAAA/.test(r.sent[0])], ['other', 0, shotReply.answer, shotReply.seen, 'photo', true, false]);
+    // Ảnh sao kê gửi không kèm chữ thì vẫn ra các dòng giao dịch như trước, và dò được với sổ.
+    queue = [good({ kind: 'statement', source: '', rows: [{ date: '2026-12-21', amount: 45000, note: 'Pho Thin', category: 'Ăn uống', need: 'can', flow: 'out' }], message: '', answer: '', seen: '', offer: 'none' })]; seen = [];
+    r = await AI.scan([{ type: 'image/jpeg', data: 'AAAA' }], s4, '2026-12-22', undefined, '', '', cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('ảnh sao kê: vẫn ra dòng giao dịch và dò được với sổ', [r.kind, r.rows && r.rows.length, r.rows && r.rows[0].match, r.say, r.offer, seen.length && /không kèm câu nhắn nào/.test(seen[0].body.messages[0].content[1].text)], ['statement', 1, 'k1', '', '', true]);
+    // Câu nhờ hướng dẫn đi mức suy nghĩ vừa, kèm cách cài. Dòng ghi sổ đi mức thấp, lời dặn gọn.
+    queue = [good(Object.assign({}, empty, { kind: 'chat', answer: '1. Mở app Phím tắt.', offer: 'notes_guide' }))]; seen = [];
+    r = await AI.ask('hướng dẫn mình cài quét thông báo', s2, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('nhờ hướng dẫn: mức suy nghĩ vừa, lời dặn có cách cài, kết quả có nút làm tiếp', [seen.length, seen[0] && seen[0].body.output_config.effort, seen[0] && /Shortcut Input/.test(seen[0].body.system), seen[0] && seen[0].body.max_tokens, r.kind, r.say, r.offer], [1, 'medium', true, 16000, 'chat', '1. Mở app Phím tắt.', 'notes_guide']);
+    queue = [good(Object.assign({}, empty, { kind: 'chat', answer: 'ok' }))]; seen = [];
+    r = await AI.ask('cà phê 30k', s2, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('dòng ghi sổ: mức suy nghĩ thấp, lời dặn gọn', [seen[0] && seen[0].body.output_config.effort, seen[0] && /Shortcut Input/.test(seen[0].body.system), seen[0] && seen[0].body.max_tokens, 'offer' in r], ['low', false, 6000, false]);
   } catch (e) {
     eq('phần gửi đi chạy hết', String(e), 'không lỗi');
+
   } finally {
     globalThis.fetch = realFetch;
     show();

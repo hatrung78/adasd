@@ -930,6 +930,7 @@
   const I_STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.9 4.9 1.8-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8zM18.5 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg>';
   const I_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const I_BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>';
+  const I_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.3 11v5M13.7 11v5"/></svg>';
   const srcById = id => state.srcs.find(s => s.id === id) || state.srcs[0];
   const catById = id => state.cats.find(c => c.id === id) || state.cats[state.cats.length - 1];
   const optionsOf = (list, id) => list.map(x => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -955,7 +956,7 @@
   // Thẻ trong trang Cài đặt.
   function aiCard() {
     const cfg = A.loadCfg();
-    return `<section class="card"><h2>Trợ lý AI</h2><p class="dim small" style="margin:0 0 12px">${cfg.key ? `Đang bật với key ${esc(A.keyTail(cfg.key))}, mô hình ${esc(A.modelOf(cfg.model).name)}.` : 'Trò chuyện để ghi khoản chi, sửa hoặc xóa khoản đã ghi, hỏi sổ, đọc ảnh sao kê, quét thông báo ngân hàng; thêm nhận xét tháng. Cần API key của riêng bạn và có mạng.'}</p>
+    return `<section class="card"><h2>Trợ lý AI</h2><p class="dim small" style="margin:0 0 12px">${cfg.key ? `Đang bật với key ${esc(A.keyTail(cfg.key))}, mô hình ${esc(A.modelOf(cfg.model).name)}.` : 'Trò chuyện để ghi khoản chi, sửa hoặc xóa khoản đã ghi, hỏi sổ, hỏi cách làm, gửi ảnh sao kê hoặc ảnh chụp màn hình, quét thông báo ngân hàng; thêm nhận xét tháng. Cần API key của riêng bạn và có mạng.'}</p>
       <div class="actions">${cfg.key ? '<button class="btn primary" data-act="assistant">Mở Trợ lý</button><button class="btn" data-act="ai-setup">Đổi key, mô hình</button>' : '<button class="btn primary" data-act="ai-setup">Bật Trợ lý AI</button>'}</div></section>`;
   }
 
@@ -964,18 +965,20 @@
      nên nhiều thẻ cùng mở vẫn không lẫn nhau, và đóng app mở lại vẫn còn. */
   function assistant() {
     if (!A.loadCfg().key) { aiSetup(); return; }
+    // Chữ mờ trong ô gõ: bình thường, và khi đang giữ ảnh chờ gửi.
+    const ASK_HINT = 'Gõ khoản chi hoặc câu hỏi', PIC_HINT = 'Hỏi gì về ảnh này? Không bắt buộc';
     if (!chat) chat = A.loadChat();
     const over = chat.length - A.CHAT_MAX;
     if (over > 0) chat.splice(0, over + (over % 2)); // bỏ bớt lượt cũ, luôn bỏ trọn cặp hỏi và đáp
     dlg.innerHTML = `<form novalidate class="chat">
-      <div class="sheet-top"><button type="button" class="btn" data-close>Đóng</button><h2>Trợ lý AI</h2><span class="chat-tools"><button type="button" class="btn" data-x="new">Mới</button><button type="button" class="icon-btn" data-act="ai-setup" aria-label="Cài đặt Trợ lý AI" title="Cài đặt Trợ lý AI">${I_SET}</button></span></div>
+      <div class="sheet-top"><button type="button" class="btn" data-close>Đóng</button><h2>Trợ lý AI</h2><span class="chat-tools"><button type="button" class="btn" data-x="new" aria-label="Xóa cuộc trò chuyện" title="Xóa cuộc trò chuyện">${I_TRASH}<span>Xóa</span></button><button type="button" class="icon-btn" data-act="ai-setup" aria-label="Cài đặt Trợ lý AI" title="Cài đặt Trợ lý AI">${I_SET}</button></span></div>
       <div class="chat-log" role="log" aria-label="Cuộc trò chuyện" tabindex="-1"></div>
       <div class="chat-foot">
         <div class="chat-pre"></div>
         <p class="err" role="alert"></p>
         <div class="chat-box">
-          <div class="chat-opts"><button type="button" class="opt cam" data-x="pick" aria-label="Đọc ảnh">${I_CAM}<span>Đọc ảnh</span></button><button type="button" class="opt note" data-x="notes" aria-label="Quét thông báo">${I_BELL}<span><span class="long">Quét </span>thông báo</span></button><label class="opt model"><span data-model></span><select name="model" aria-label="Mô hình AI">${A.MODELS.map(m => `<option value="${m.id}">${esc(`${m.short} · ${m.tag}`)}</option>`).join('')}</select></label></div>
-          <div class="chat-in"><textarea name="q" rows="1" maxlength="${A.MAX_TEXT}" aria-label="Tin nhắn cho Trợ lý" placeholder="Gõ khoản chi hoặc câu hỏi"></textarea><button class="send" aria-label="Gửi">${I_SEND}</button></div>
+          <div class="chat-opts"><button type="button" class="opt cam" data-x="pick" aria-label="Gửi ảnh">${I_CAM}<span>Gửi ảnh</span></button><button type="button" class="opt note" data-x="notes" aria-label="Quét thông báo">${I_BELL}<span><span class="long">Quét </span>thông báo</span></button><label class="opt model"><span data-model></span><select name="model" aria-label="Mô hình AI">${A.MODELS.map(m => `<option value="${m.id}">${esc(`${m.short} · ${m.tag}`)}</option>`).join('')}</select></label></div>
+          <div class="chat-in"><textarea name="q" rows="1" maxlength="${A.MAX_TEXT}" aria-label="Tin nhắn cho Trợ lý" placeholder="${ASK_HINT}"></textarea><button class="send" aria-label="Gửi">${I_SEND}</button></div>
         </div>
         <input type="file" name="pics" accept="image/*" multiple hidden>
         <input type="file" name="notes" accept=".txt,text/plain" hidden>
@@ -983,8 +986,8 @@
     </form>`;
     const form = $('form', dlg), f = form.elements, log = $('.chat-log', form), pre = $('.chat-pre', form), err = $('.err', form);
     const sendBtn = $('.send', form), pickBtn = $('[data-x="pick"]', form), noteBtn = $('[data-x="notes"]', form), newBtn = $('[data-x="new"]', form), modelText = $('[data-model]', form);
-    // held: ảnh đã chọn, chờ bấm gửi. sentPics: ảnh của lần gửi gần nhất, giữ lại để bấm Thử lại.
-    let held = [], heldUrls = [], sentPics = [], pickNo = 0;
+    // held: ảnh đã chọn, chờ bấm gửi. sentPics: ảnh của lần gửi gần nhất, giữ lại để bấm Thử lại. picking: đang thu nhỏ ảnh vừa chọn.
+    let held = [], heldUrls = [], sentPics = [], pickNo = 0, picking = false;
     // Quét thông báo. fileNotes: mọi thông báo của file vừa chọn. sentNotes: các thông báo của lần gửi gần nhất (để Thử lại).
     // leftNotes: thông báo mới chưa gửi vì mỗi lần chỉ gửi A.NOTES_MAX cái. noteAgain: lần gửi này là đọc lại thông báo đã xử lý.
     let fileNotes = [], sentNotes = [], leftNotes = [], noteAgain = false;
@@ -1060,7 +1063,7 @@
       if (m.status === 'saved') return savedHTML(m, ' từ ảnh');
       const rows = m.rows, n = rows.length;
       if (m.status === 'dropped') return `<p class="say soft">Đã bỏ ${n} dòng đọc từ ảnh, chưa ghi gì vào sổ. <button type="button" class="link inline" data-x="reopen">Mở lại</button></p>`;
-      if (!n) return `<p class="say">${esc(m.message || 'AI không thấy giao dịch nào trong ảnh. Hãy thử ảnh chụp màn hình lịch sử giao dịch hoặc hóa đơn.')}</p>`;
+      if (!n) return `<p class="say">${esc(m.message || 'AI không thấy giao dịch nào trong ảnh. Muốn hỏi về tấm ảnh thì gửi lại, kèm một câu hỏi.')}</p>`;
       const on = rows.filter(x => x.on), fresh = rows.filter(x => x.flow === 'out' && !x.match).length, had = rows.filter(x => x.match).length, rest = n - fresh - had;
       const pool = cashOf(), src = pool.find(s => s.id === m.src) || pool[0];
       return `<p class="say">Đọc được ${n} dòng: <b>${fresh} chưa ghi</b>, ${had} đã có trong sổ${rest ? `, ${rest} dòng khác` : ''}.${m.dropped ? ` Bỏ qua ${m.dropped} dòng vì số tiền không hợp lệ.` : ''}${m.message ? ' ' + esc(m.message) : ''}</p>
@@ -1195,8 +1198,11 @@
     }
     // Chỉ thử lại được câu cuối cùng. Câu gửi ảnh hay thông báo thì chúng phải còn trong bộ nhớ (chưa đóng Trợ lý).
     const canRetry = i => { const u = chat[i - 1]; return Boolean(u) && (!u.pics || sentPics.length === u.pics) && (!u.notes || sentNotes.length === u.notes); };
+    // Nút làm tiếp do AI đề nghị (ai.js, trường offer). Chỉ hiện dưới câu trả lời mới nhất.
+    const OFFER = { photo: ['pick', I_CAM, 'Gửi ảnh chụp màn hình'], notes_guide: ['notes-guide', I_BELL, 'Xem các bước cài Phím tắt'], notes_pick: ['notes-pick', I_BELL, 'Chọn file thông báo'] };
+    const offerHTML = k => { const o = OFFER[k]; return o ? `<button type="button" class="btn offer" data-x="${o[0]}">${o[1]}<span>${o[2]}</span></button>` : ''; };
     function msgHTML(m, i) {
-      if (m.role === 'user') return `<div class="msg me" data-m="${i}">${m.pics ? `${I_CAM}<span>Đã gửi ${m.pics} ảnh</span>` : m.notes ? `${I_BELL}<span>Đã đưa ${m.notes} thông báo</span>` : esc(m.text)}</div>`;
+      if (m.role === 'user') return `<div class="msg me" data-m="${i}">${m.pics ? `${I_CAM}<span>Đã gửi ${m.pics} ảnh</span>${m.text.trim() ? '\n' + esc(m.text) : ''}` : m.notes ? `${I_BELL}<span>Đã đưa ${m.notes} thông báo</span>` : esc(m.text)}</div>`;
       let body;
       if (m.kind === 'expenses') body = propsHTML(m);
       else if (m.kind === 'whatif') body = whatifHTML(m);
@@ -1207,12 +1213,13 @@
       else if (m.kind === 'error') {
         const last = i === chat.length - 1, u = chat[i - 1], again = last && canRetry(i);
         body = `<p class="say ${m.soft ? 'soft' : 'bad'}">${esc(m.text)}${last && u && !again ? (u.pics ? ' Muốn gửi lại thì chọn lại ảnh.' : u.notes ? ' Muốn đọc lại thì bấm Quét thông báo.' : '') : ''}</p>${again ? '<button type="button" class="link" data-x="again">Thử lại</button>' : ''}`;
-      } else body = `<p class="say txt">${esc(m.say)}</p>${m.kind === 'answer' ? '<p class="dim small">Con số lấy từ bảng do app tính sẵn. Lời diễn giải là của AI và có thể sai, bạn đối chiếu ở Tổng quan nhé.</p>' : ''}`;
+      } else body = `<p class="say txt">${esc(m.say)}</p>${m.kind === 'answer' ? '<p class="dim small">Con số lấy từ bảng do app tính sẵn. Lời diễn giải là của AI và có thể sai, bạn đối chiếu ở Tổng quan nhé.</p>' : ''}${m.offer && i === chat.length - 1 ? offerHTML(m.offer) : ''}`;
       return `<div class="msg bot" data-m="${i}">${body}${meta(m)}</div>`;
     }
-    const hello = () => `<div class="chat-hello"><span class="ico" aria-hidden="true">${I_STAR}</span><p><b>Chào bạn.</b> Gõ khoản chi, hỏi về sổ, nhờ sửa hoặc xóa một khoản đã ghi, bấm Đọc ảnh để dò sao kê, hoặc Quét thông báo để lấy giao dịch ngân hàng.</p>
-      <div class="chips">${['trưa ăn bún 45k, cà phê 30k', 'Tháng này ăn uống hết bao nhiêu?', 'Tuần này cà phê hết bao nhiêu?', 'Sửa khoản cà phê hôm qua thành 35k', 'Mua tai nghe 2 triệu trả góp 6 kỳ thì sao?'].map(t => `<button type="button" data-x="ex">${esc(t)}</button>`).join('')}</div>
-      <p class="dim small">Gửi cho AI: câu bạn gõ, tên danh mục, tên nguồn tiền. Câu hỏi thì thêm bảng số tổng của tháng. Từ câu thứ hai, app gửi kèm tóm tắt vài lượt gần nhất để AI hiểu câu hỏi nối tiếp.</p></div>`;
+    const hello = () => `<div class="chat-hello"><span class="ico" aria-hidden="true">${I_STAR}</span><p><b>Chào bạn.</b> Gõ khoản chi, hỏi về sổ, nhờ sửa hoặc xóa một khoản đã ghi. Cần chỉ cách làm thì cứ hỏi, hoặc bấm Gửi ảnh để gửi ảnh chụp màn hình cho Trợ lý xem.</p>
+      <div class="chips">${['trưa ăn bún 45k, cà phê 30k', 'Tháng này ăn uống hết bao nhiêu?', 'Sửa khoản cà phê hôm qua thành 35k', 'Hướng dẫn mình bật Quét thông báo', 'Mua tai nghe 2 triệu trả góp 6 kỳ thì sao?'].map(t => `<button type="button" data-x="ex">${esc(t)}</button>`).join('')}</div>
+      <p class="dim small">Gửi cho AI: câu bạn gõ, ảnh bạn chọn, tên danh mục, tên nguồn tiền. Câu hỏi thì thêm bảng số tổng của tháng. Từ câu thứ hai, app gửi kèm tóm tắt vài lượt gần nhất để AI hiểu câu hỏi nối tiếp.</p></div>`;
+
 
     /* ----- Danh sách tin ----- */
     function draw() { log.innerHTML = chat.length ? chat.map(msgHTML).join('') : hello(); newBtn.disabled = !chat.length; }
@@ -1224,8 +1231,8 @@
       chat.push(m); store();
       if (!form.isConnected) return;
       $$('.chat-hello, .ask-new, .tip', log).forEach(x => x.remove());
-      // Tin cuối cũ không còn là tin cuối: dòng báo lỗi mất nút Thử lại, thẻ thông báo mất nút Đọc tiếp.
-      if (before >= 0 && (chat[before].kind === 'error' || chat[before].kind === 'notes')) redraw(before);
+      // Tin cuối cũ không còn là tin cuối: dòng báo lỗi mất nút Thử lại, thẻ thông báo mất nút Đọc tiếp, câu trả lời mất nút làm tiếp.
+      if (before >= 0 && (chat[before].kind === 'error' || chat[before].kind === 'notes' || chat[before].offer)) redraw(before);
       log.insertAdjacentHTML('beforeend', msgHTML(m, chat.length - 1));
       const el = log.lastElementChild, prev = el.previousElementSibling;
       el.classList.add('new');
@@ -1253,11 +1260,16 @@
     // Hỏi AI cho tin cuối cùng trong mảng, là tin của người dùng.
     function reply() {
       const u = chat[chat.length - 1], at = chat.length - 2;
-      if (u.pics) return run('Đang đọc ảnh, có thể mất nửa phút…', async signal => {
-        const r = await A.scan(sentPics, state, today(), signal);
+      if (u.pics) return run('Đang xem ảnh, có thể mất nửa phút…', async signal => {
+        const r = await A.scan(sentPics, state, today(), signal, u.text, A.memory(chat.slice(0, -1), state));
+        const head = { role: 'ai', at: Date.now(), cost: r.cost, model: r.model, sent: r.sent };
+        // Ảnh không phải sao kê hay hóa đơn (ví dụ ảnh chụp màn hình gửi để hỏi cách làm): AI trả lời bằng lời.
+        // seen là mấy chữ AI tả tấm ảnh, giữ lại để câu sau AI còn nhớ, vì ảnh không được lưu và không gửi lại.
+        if (!r.rows.length && r.say) return Object.assign(head, { kind: 'chat', say: r.say }, r.seen ? { seen: r.seen } : {}, r.offer ? { offer: r.offer } : {});
         r.rows.forEach(x => { x.on = x.flow === 'out' && !x.match; });
-        return { role: 'ai', kind: 'scan', at: Date.now(), cost: r.cost, model: r.model, sent: r.sent, rows: r.rows, dropped: r.dropped, message: r.message, src: r.src || A.defaultSrc(state).id, status: 'open', ids: [], pics: u.pics };
+        return Object.assign(head, { kind: 'scan', rows: r.rows, dropped: r.dropped, message: r.message, src: r.src || A.defaultSrc(state).id, status: 'open', ids: [], pics: u.pics });
       });
+
       if (u.notes) return run('Đang đọc thông báo…', async signal => {
         const batch = sentNotes, again = noteAgain, left = leftNotes.length, noteIds = batch.map(x => x.id);
         const r = await A.notes(batch, state, today(), signal, again ? [] : A.loadNotes().made);
@@ -1286,7 +1298,7 @@
           if (r.replace && old && old.kind === 'change' && old.status === 'open') { old.status = 'dropped'; old.swapped = true; if (form.isConnected) redraw(at); }
         } else if (r.kind === 'whatif') m.whatif = r.whatif;
         else if (r.kind === 'lookup') m.query = r.query;
-        else m.say = r.say;
+        else { m.say = r.say; if (r.offer) m.offer = r.offer; }
         return m;
       });
     }
@@ -1295,11 +1307,15 @@
     function send() {
       const text = f.q.value.trim();
       if (aiJob) return;
+      if (picking) { err.textContent = 'Ảnh đang được chuẩn bị, chờ một chút rồi gửi.'; return; }
+      // Đang giữ ảnh thì nút gửi là gửi ảnh, kèm câu đang gõ nếu có.
+      if (held.length) { sendPics(); return; }
       if (!text) { err.textContent = 'Gõ một khoản chi hoặc một câu hỏi.'; f.q.focus(); return; }
       f.q.value = ''; grow();
       push({ role: 'user', text, pics: 0, at: Date.now() });
       reply();
     }
+
     function again(i) {
       if (aiJob || i !== chat.length - 1 || chat[i].kind !== 'error' || !canRetry(i)) return;
       chat.pop(); store();
@@ -1394,31 +1410,37 @@
     }
 
     /* ----- Ảnh: chọn ảnh, xem lại rồi mới gửi ----- */
-    function unpick() { heldUrls.forEach(u => URL.revokeObjectURL(u)); aiUrls = aiUrls.filter(u => !heldUrls.includes(u)); held = []; heldUrls = []; pre.innerHTML = ''; }
+    function unpick() { heldUrls.forEach(u => URL.revokeObjectURL(u)); aiUrls = aiUrls.filter(u => !heldUrls.includes(u)); held = []; heldUrls = []; pre.innerHTML = ''; f.q.placeholder = ASK_HINT; }
     async function pick(files) {
       const list = files.slice(0, A.MAX_IMAGES), mine = ++pickNo;
       if (!list.length || aiJob) return;
       unpick();
       err.textContent = files.length > A.MAX_IMAGES ? `Mỗi lần tối đa ${A.MAX_IMAGES} ảnh, app lấy ${A.MAX_IMAGES} ảnh đầu.` : '';
       pre.innerHTML = '<div class="ai-wait"><i class="spin" aria-hidden="true"></i><span>Đang chuẩn bị ảnh…</span></div>';
+      picking = true;
       try {
         const ready = [];
         for (const file of list) ready.push(await A.shrink(file));
         if (mine !== pickNo || !form.isConnected) return; // đã chọn lại ảnh khác, hoặc đã đóng Trợ lý
+        picking = false;
         held = ready; heldUrls = list.map(file => URL.createObjectURL(file)); aiUrls.push(...heldUrls);
+        f.q.placeholder = PIC_HINT;
         pre.innerHTML = `<div class="chat-pics"><div class="ai-pics">${heldUrls.map((u, k) => `<img src="${u}" alt="Ảnh ${k + 1}">`).join('')}</div>
-          <p class="dim small">Cả tấm ảnh sẽ được gửi cho AI, gồm mọi thứ nhìn thấy trong ảnh như số dư, số tài khoản, tên người.${held.some(p => p.small) ? ' Có ảnh rất dài nên bị thu nhỏ nhiều, chữ có thể khó đọc. Nên chụp từng màn hình.' : ''}</p>
+          <p class="dim small">Cả tấm ảnh sẽ được gửi cho AI, gồm mọi thứ nhìn thấy trong ảnh như số dư, số tài khoản, tên người. Muốn hỏi về ảnh thì gõ câu hỏi vào ô bên dưới rồi gửi.${held.some(p => p.small) ? ' Có ảnh rất dài nên bị thu nhỏ nhiều, chữ có thể khó đọc. Nên chụp từng màn hình.' : ''}</p>
           <div class="actions pair"><button type="button" class="btn" data-x="unpick">Bỏ</button><button type="button" class="btn primary" data-x="scan">Gửi ${held.length} ảnh</button></div></div>`;
         toEnd(); // khung xem trước làm phần tin nhắn thấp đi, cuộn lại để vẫn thấy tin mới nhất
-      } catch (e) { if (mine === pickNo) { pre.innerHTML = ''; err.textContent = aiSay(e); } }
+      } catch (e) { if (mine === pickNo) { picking = false; pre.innerHTML = ''; err.textContent = aiSay(e); } }
     }
     function sendPics() {
       if (!held.length || aiJob) return;
+      const text = f.q.value.trim();
       sentPics = held;
       unpick();
-      push({ role: 'user', text: '', pics: sentPics.length, at: Date.now() });
+      f.q.value = ''; grow(); err.textContent = '';
+      push({ role: 'user', text, pics: sentPics.length, at: Date.now() });
       reply();
     }
+
 
     /* ----- Quét thông báo ngân hàng -----
        Web app không đọc được thông báo của iPhone. Một Phím tắt trên iPhone chép thông báo của app ngân hàng vào một file văn bản;
@@ -1432,23 +1454,27 @@
     }
     function closeTip() { $$('.tip', log).forEach(x => x.remove()); if (!chat.length) draw(); }
     const guideLink = '<button type="button" class="link" data-x="notes-guide">Xem hướng dẫn cài Phím tắt</button>';
+    // Các bước lấy từ ai.js (NOTES_STEPS), cùng một nguồn với điều AI được dặn. Chữ nằm giữa hai dấu ` là thứ phải gõ đúng từng ký tự.
+    const stepHTML = s => esc(s).split('`').map((part, k) => (k % 2 ? `<code>${part}</code>` : part)).join('');
     function guide() {
       tip(`<p><b>Quét thông báo ngân hàng</b></p>
-        <p>App web không tự đọc được thông báo của iPhone. Bạn tạo một Phím tắt để iPhone tự chép thông báo của app ngân hàng vào một file (cần iOS 27 trở lên). Sau đó mỗi lần bấm Quét thông báo, bạn chỉ việc chọn file đó.</p>
+        <p>App web không tự đọc được thông báo của iPhone, kể cả khi bạn kéo Trung tâm thông báo xuống. Bạn tạo một phím tắt để iPhone tự chép thông báo của app ngân hàng vào một file (cần iOS 27 trở lên). Sau đó mỗi lần bấm Quét thông báo, bạn chỉ việc chọn file đó.</p>
         <p><b>Làm một lần trên iPhone</b></p>
-        <ol class="steps">
-          <li>Trong app ngân hàng, bật thông báo biến động số dư. Trong Cài đặt của iPhone, cho phép app ngân hàng gửi thông báo.</li>
-          <li>Mở app Phím tắt, vào thẻ Tự động hóa, bấm dấu +.</li>
-          <li>Chọn Thông báo. Bấm chữ Ứng dụng rồi chọn app ngân hàng.</li>
-          <li>Chọn Chạy ngay lập tức, tắt Thông báo khi chạy. Bấm Tiếp, chọn Tự động hóa trống mới.</li>
-          <li>Bấm Thêm tác vụ, tìm chữ “tệp văn bản”, chọn tác vụ nối chữ vào tệp văn bản (tên tiếng Anh: Append to Text File).</li>
-          <li>Trong ô chữ của tác vụ, gõ <code>@@</code> và một dấu cách, chèn biến Ngày hiện tại, gõ thêm một dấu cách, rồi chèn biến Thông báo. Bấm vào biến Thông báo vừa chèn, chọn Nội dung. Nếu được, gõ một dấu cách rồi chèn thêm một biến Thông báo nữa và chọn Tiêu đề.</li>
-          <li>Ở ô đường dẫn tệp, gõ <code>thong-bao-ngan-hang.txt</code>. Bấm Xong.</li>
-        </ol>
-        <p class="dim small">Từ giao dịch kế tiếp, file nằm trong app Tệp, mục iCloud Drive, thư mục Shortcuts (Phím tắt). Tên nút trên máy bạn có thể khác đôi chút.</p>
+        <ol class="steps">${A.NOTES_STEPS.map(s => `<li>${stepHTML(s)}</li>`).join('')}</ol>
+        <p class="dim small">Các bước này viết theo tài liệu của Apple cho iOS 27 và chưa được thử trên máy thật, nên tên nút trên máy bạn có thể khác. Kẹt ở bước nào, bạn chụp màn hình rồi bấm Gửi ảnh: Trợ lý nhìn ảnh và chỉ bước kế tiếp.</p>
+        <p class="dim small">Chưa cài cũng dùng được: kéo Trung tâm thông báo xuống, chụp màn hình các thông báo của ngân hàng rồi bấm Gửi ảnh.</p>
         <p class="dim small">Mỗi lần quét, chữ của các thông báo mới được gửi tới Anthropic để đọc, gồm số tiền, số dư và tên người chuyển hoặc nhận nếu thông báo có ghi. App chỉ đề xuất, bạn bấm Lưu thì mới ghi vào sổ.</p>
-        <div class="actions pair"><button type="button" class="btn" data-x="tip-no">Đóng</button><button type="button" class="btn primary" data-x="notes-pick">Chọn file thông báo</button></div>`);
+        <div class="actions pair"><button type="button" class="btn" data-x="tip-no">Đóng</button><button type="button" class="btn primary" data-x="notes-pick">Chọn file thông báo</button></div>
+        <button type="button" class="link" data-x="notes-help">Nhờ Trợ lý chỉ từng bước</button>`);
     }
+    // Nhờ Trợ lý dẫn từng bước: gửi luôn một câu hỏi soạn sẵn.
+    function askGuide() {
+      if (aiJob) return;
+      closeTip();
+      push({ role: 'user', text: 'Hướng dẫn mình cài Quét thông báo trên iPhone, từng bước một.', pics: 0, at: Date.now() });
+      reply();
+    }
+
     // Gửi một đợt thông báo cho AI đọc. again: đọc lại những cái đã xử lý (khi đó không có phần "còn lại").
     function scanNotes(list, again) {
       if (aiJob || !list.length) return;
@@ -1481,13 +1507,13 @@
         <div class="actions pair"><button type="button" class="btn" data-x="tip-no">Đóng</button><button type="button" class="btn" data-x="notes-raw">Vẫn đọc</button></div>${guideLink}`);
     }
 
-    /* ----- Cuộc trò chuyện mới: hỏi lại ngay trong màn chat rồi mới xóa ----- */
+    /* ----- Xóa cuộc trò chuyện: hỏi lại ngay trong màn chat rồi mới xóa ----- */
     function askNew() {
       if (aiJob || !chat.length || $('.ask-new', log)) return;
       const open = chat.some(m => m.status === 'open' && (m.kind === 'expenses' || ((m.kind === 'scan' || m.kind === 'notes' || m.kind === 'change') && m.rows.length)));
-      // Còn hoàn tác được lần sửa, xóa vừa rồi thì nói trước: sang cuộc trò chuyện mới là hết đường hoàn tác.
+      // Còn hoàn tác được lần sửa, xóa vừa rồi thì nói trước: xóa cuộc trò chuyện là hết đường hoàn tác.
       const undo = Boolean(chatUndo) && JSON.stringify(state) === chatUndo.after;
-      log.insertAdjacentHTML('beforeend', `<div class="msg bot ask-new new"><div class="box"><p>Bắt đầu cuộc trò chuyện mới? Các tin nhắn ở đây sẽ bị xóa khỏi máy. Sổ chi tiêu không đổi.${open ? ' Đề xuất chưa lưu cũng sẽ mất.' : ''}${undo ? ' Lần sửa, xóa vừa rồi sẽ không hoàn tác được nữa.' : ''}</p><div class="actions"><button type="button" class="btn" data-x="new-no">Giữ lại</button><button type="button" class="btn primary warn" data-x="new-yes">Bắt đầu mới</button></div></div></div>`);
+      log.insertAdjacentHTML('beforeend', `<div class="msg bot ask-new new"><div class="box"><p>Xóa cuộc trò chuyện này? Các tin nhắn ở đây sẽ bị xóa khỏi máy và không lấy lại được. Sổ chi tiêu không đổi.${open ? ' Đề xuất chưa lưu cũng sẽ mất.' : ''}${undo ? ' Lần sửa, xóa vừa rồi sẽ không hoàn tác được nữa.' : ''}</p><div class="actions pair"><button type="button" class="btn" data-x="new-no">Giữ lại</button><button type="button" class="btn primary warn" data-x="new-yes">Xóa cuộc trò chuyện</button></div></div></div>`);
       toEnd();
     }
     function startNew() {
@@ -1527,6 +1553,7 @@
       else if (x === 'notes') { if (!aiJob) { if (A.loadNotes().ready) f.notes.click(); else guide(); } }
       else if (x === 'notes-pick') f.notes.click();
       else if (x === 'notes-guide') guide();
+      else if (x === 'notes-help') askGuide();
       else if (x === 'notes-raw') offerNotes();
       else if (x === 'notes-again') scanNotes(fileNotes.slice(-A.NOTES_MAX), true);
       else if (x === 'notes-more') scanNotes(A.freshNotes(leftNotes, A.loadNotes().seen), false);
@@ -1587,9 +1614,10 @@
         <li><b>Hỏi sổ:</b> thêm bảng số tổng của tháng này: thu nhập, để dành, đã tiêu, tổng theo danh mục, tên và số còn lại của từng khoản nợ, từng quỹ. Không gửi danh sách từng khoản chi.</li>
         <li><b>Hỏi theo điều kiện</b> (ví dụ tuần này cà phê hết bao nhiêu): AI nhận câu hỏi và bảng số tổng như trên, rồi trả về điều kiện lọc. App tự lọc và cộng trên máy.</li>
         <li><b>Sửa, xóa bằng lời</b> (ví dụ sửa khoản phở hôm qua thành 60k): AI nhận những thứ như khi ghi bằng một câu, rồi trả về điều kiện tìm và những gì cần đổi. App tự tìm khoản đó trong sổ ngay trên máy, không gửi danh sách khoản chi. Sau khi bạn bấm Sửa hoặc Xóa, tên, số tiền, ngày, danh mục và nguồn tiền của khoản vừa đổi nằm trong bản tóm tắt gửi kèm các câu sau.</li>
-        <li><b>Trò chuyện nhiều lượt:</b> từ câu thứ hai, app gửi kèm bản tóm tắt tối đa ${A.MEMORY_TURNS} lượt gần nhất: câu bạn đã gõ và kết quả của nó (khoản đã đề xuất, điều kiện đã tra, tổng tiền tìm được, lời trợ lý đã trả lời). Nhờ vậy AI hiểu câu hỏi nối tiếp. Cuộc trò chuyện chỉ lưu trên máy này, không nằm trong file sao lưu. Bấm Mới trong màn trò chuyện để xóa.</li>
-        <li><b>Đọc ảnh:</b> cả tấm ảnh bạn chọn, đã thu nhỏ. Việc so với sổ làm ngay trên máy.</li>
-        <li><b>Quét thông báo:</b> chữ của các thông báo mới trong file bạn chọn, mỗi lần tối đa ${A.NOTES_MAX} cái, gồm số tiền, số dư và tên người chuyển hoặc nhận nếu thông báo có ghi. Việc so với sổ làm ngay trên máy. Chữ của thông báo nằm lại trong cuộc trò chuyện cho tới khi bạn bấm Mới; ngoài ra app chỉ nhớ một dấu ngắn của mỗi thông báo đã xử lý để lần sau không hỏi lại.</li>
+        <li><b>Trò chuyện nhiều lượt:</b> từ câu thứ hai, app gửi kèm bản tóm tắt tối đa ${A.MEMORY_TURNS} lượt gần nhất: câu bạn đã gõ và kết quả của nó (khoản đã đề xuất, điều kiện đã tra, tổng tiền tìm được, lời trợ lý đã trả lời). Nhờ vậy AI hiểu câu hỏi nối tiếp. Cuộc trò chuyện chỉ lưu trên máy này, không nằm trong file sao lưu. Bấm Xóa trong màn trò chuyện để xóa.</li>
+        <li><b>Gửi ảnh:</b> cả tấm ảnh bạn chọn (đã thu nhỏ), câu bạn gõ kèm, và bản tóm tắt cuộc trò chuyện như trên. Ảnh có gì thì AI thấy nấy, kể cả số dư hay tên người, nên xem lại trước khi gửi. Ảnh không được lưu trên máy; app chỉ giữ một hai câu AI tả tấm ảnh để hiểu câu hỏi nối tiếp. Ảnh sao kê, hóa đơn thì việc so với sổ làm ngay trên máy.</li>
+        <li><b>Hỏi cách làm:</b> mỗi câu hỏi kèm một đoạn tả các màn hình của app và các bước cài Quét thông báo. Đoạn này giống nhau với mọi người, không có dữ liệu của bạn.</li>
+        <li><b>Quét thông báo:</b> chữ của các thông báo mới trong file bạn chọn, mỗi lần tối đa ${A.NOTES_MAX} cái, gồm số tiền, số dư và tên người chuyển hoặc nhận nếu thông báo có ghi. Việc so với sổ làm ngay trên máy. Chữ của thông báo nằm lại trong cuộc trò chuyện cho tới khi bạn bấm Xóa; ngoài ra app chỉ nhớ một dấu ngắn của mỗi thông báo đã xử lý để lần sau không hỏi lại.</li>
         <li><b>Nhận xét tháng:</b> bảng số tổng của tháng, không có tên khoản nợ hay tên quỹ.</li>
         <li>Dữ liệu đi thẳng từ máy này tới api.anthropic.com. Theo tài liệu của Anthropic (xem ngày 22/12/2026), dữ liệu gửi qua API không dùng để huấn luyện nếu bạn không cho phép và được xóa trong 30 ngày, trừ khi vi phạm chính sách sử dụng.</li>
       </ul></details>
