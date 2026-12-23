@@ -292,6 +292,52 @@
     };
   }
 
+  /* ---------- Khoản thu ----------
+     Khoản thu nằm trong kế hoạch của tháng (months[ym].incomes) và đều cộng vào thu nhập của tháng đó (hàm summary). Có hai loại:
+     - không ghi ngày: thu nhập dự kiến của cả tháng, nhập ở form Sửa thu nhập và tiết kiệm (ví dụ Lương);
+     - có ngày (date) và mã (id): khoản thu ghi theo ngày, do Trợ lý AI hoặc form Ghi khoản thu ghi vào. */
+  const fixedIncomes = plan => (plan ? plan.incomes.filter(i => !i.date) : []);
+  const datedIncomes = plan => (plan ? plan.incomes.filter(i => i.date) : []);
+  // Kế hoạch có phần nhập tay (thu nhập dự kiến hoặc số để dành), hay chỉ gồm các khoản thu ghi theo ngày.
+  const hasFixedPlan = plan => Boolean(plan) && (plan.saving > 0 || plan.incomes.some(i => !i.date));
+  // Tìm khoản thu theo mã: { ym, k, item }. Không thấy thì null.
+  function findIncome(state, id) {
+    if (!id) return null;
+    for (const ym of Object.keys(state.months)) {
+      const k = state.months[ym].incomes.findIndex(i => i.id === id);
+      if (k >= 0) return { ym, k, item: state.months[ym].incomes[k] };
+    }
+    return null;
+  }
+  // Bỏ khoản thu thứ k của một tháng, trả về khoản vừa bỏ. Tháng không còn khoản thu nào và không để dành gì
+  // thì bỏ luôn kế hoạch của tháng, để tháng đó trở lại là "chưa có kế hoạch".
+  function removeIncome(state, ym, k) {
+    const p = state.months[ym];
+    if (!p || !p.incomes[k]) return null;
+    const gone = p.incomes.splice(k, 1)[0];
+    if (!p.incomes.length && !p.saving) delete state.months[ym];
+    return gone;
+  }
+  /* Ghi một khoản thu ghi theo ngày { id, name, amount, date } vào đúng tháng của ngày đó: thêm mới, hoặc thay cho khoản cùng mã.
+     Sửa ngày sang tháng khác thì khoản đó chuyển sang tháng mới. Tháng chưa có kế hoạch thì lập kế hoạch chỉ gồm khoản này.
+     Trả về tháng của khoản thu. */
+  function putIncome(state, x) {
+    const ym = monthOf(x.date), next = { name: x.name, amount: x.amount, date: x.date, id: x.id }, old = findIncome(state, x.id);
+    if (old && old.ym === ym) { state.months[ym].incomes[old.k] = next; return ym; }
+    if (old) removeIncome(state, old.ym, old.k);
+    if (!state.months[ym]) state.months[ym] = { incomes: [], saving: 0 };
+    state.months[ym].incomes.push(next);
+    return ym;
+  }
+  // Chép phần nhập tay của kế hoạch tháng `from` sang tháng `to`: thu nhập dự kiến và số để dành.
+  // Khoản thu ghi theo ngày của tháng cũ không chép theo; khoản thu ghi theo ngày đang có ở tháng mới thì giữ nguyên.
+  function copyPlan(state, from, to) {
+    const src = state.months[from];
+    if (!src || from === to) return false;
+    state.months[to] = { incomes: fixedIncomes(src).map(i => ({ name: i.name, amount: i.amount })).concat(datedIncomes(state.months[to])), saving: src.saving };
+    return true;
+  }
+
   function byCategory(state, ym) {
     const expenses = expensesIn(state, ym);
     return state.cats.map(cat => {
@@ -396,11 +442,20 @@
       ...(srcs.some(s => s.id === d.src) ? { src: d.src } : {}), ...(/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? { date: d.date } : {}),
       ...(Number.isSafeInteger(d.doneAt) && d.doneAt > 0 ? { doneAt: d.doneAt, ...(d.gone === true ? { gone: true } : {}) } : {})
     })), 'khoản nợ');
-    const months = {};
+    const months = {}, incomeIds = new Set();
+    const realDate = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(v) && Number(v.slice(8)) >= 1 && Number(v.slice(8)) <= daysInMonth(v.slice(0, 7));
     Object.keys(raw.months && typeof raw.months === 'object' ? raw.months : fail('thiếu kế hoạch tháng')).forEach(k => {
-      const p = raw.months[k];
-      months[month(k, 'kế hoạch')] = {
-        incomes: list(p.incomes, 'khoản thu').map(i => ({ name: str(i.name, 'tên khoản thu'), amount: money(i.amount, 'khoản thu') })),
+      const p = raw.months[k], ym = month(k, 'kế hoạch');
+      months[ym] = {
+        incomes: list(p.incomes, 'khoản thu').map(i => {
+          const out = { name: str(i.name, 'tên khoản thu'), amount: money(i.amount, 'khoản thu') };
+          // Khoản thu ghi theo ngày (phần thêm sau) phải có đủ: ngày có thật nằm trong đúng tháng này, và mã hợp lệ chưa trùng.
+          // Thiếu một trong hai thì bỏ cả ngày lẫn mã: khoản thu vẫn ở lại tháng này và vẫn được cộng vào thu nhập, như một khoản nhập tay.
+          if (realDate(i.date) && i.date.slice(0, 7) === ym && typeof i.id === 'string' && /^[\w-]{1,60}$/.test(i.id) && !incomeIds.has(i.id)) {
+            incomeIds.add(i.id); out.date = i.date; out.id = i.id;
+          }
+          return out;
+        }),
         saving: money(p.saving || 0, 'tiết kiệm')
       };
     });
@@ -442,5 +497,5 @@
     };
   }
 
-  root.Calc = { toISO, monthOf, addMonths, daysInMonth, parseMoney, splitInstallments, dueIn, isLater, summary, byCategory, byNeed, lastMonths, debtTotals, cleanState, defaults, sum, expensesIn, dueDate, isOverdue, daysBetween, plain, dayTotals, vsLastMonth, recursDue, goalInfo, onDay, addDays, firstDue, firstDueDate, cycleOf, autoDebtIds, bills, billOverdue, addBillingRules, buildItems, rateOf, parseRate, formatRate, parseRates, formatRates, PRESETS, addFees, fixSeasy, trueRate, settle, hoursLeft, setPaid, paidHistory };
+  root.Calc = { toISO, monthOf, addMonths, daysInMonth, parseMoney, splitInstallments, dueIn, isLater, summary, byCategory, byNeed, lastMonths, debtTotals, cleanState, defaults, sum, expensesIn, dueDate, isOverdue, daysBetween, plain, dayTotals, vsLastMonth, recursDue, goalInfo, onDay, addDays, firstDue, firstDueDate, cycleOf, autoDebtIds, bills, billOverdue, addBillingRules, buildItems, rateOf, parseRate, formatRate, parseRates, formatRates, PRESETS, addFees, fixSeasy, trueRate, settle, hoursLeft, setPaid, paidHistory, fixedIncomes, datedIncomes, hasFixedPlan, putIncome, findIncome, removeIncome, copyPlan };
 })(globalThis);

@@ -219,6 +219,44 @@ eq('nâng cấp phí một lần', [C.addFees(ofe), C.addFees(ofe), ofe.srcs.map
 throws('chặn biểu phí lạ', () => { const x = JSON.parse(JSON.stringify(fs2)); x.srcs[3].fees.rates['<b>'] = 1; C.cleanState(x); });
 throws('chặn % quá lớn', () => { const x = JSON.parse(JSON.stringify(fs2)); x.srcs[3].fees.rates['3'] = 99; C.cleanState(x); });
 
+/* ---------- Khoản thu ghi theo ngày ----------
+   Kế hoạch một tháng có hai loại khoản thu: thu nhập dự kiến nhập tay (không có ngày) và khoản thu ghi theo ngày (có ngày và mã).
+   Cả hai đều được cộng vào thu nhập của tháng. */
+{
+const is = C.defaults();
+is.months['2026-12'] = { incomes: [{ name: 'Lương', amount: 15000000 }], saving: 2000000 };
+eq('ghi khoản thu: vào đúng tháng của ngày nhận', [C.putIncome(is, { id: 'i1', name: 'Bán hàng', amount: 400000, date: '2026-12-20' }), is.months['2026-12'].incomes.length], ['2026-12', 2]);
+eq('ghi khoản thu: tháng chưa có kế hoạch thì tạo mới, không đặt số để dành', [C.putIncome(is, { id: 'i2', name: 'Sửa máy', amount: 250000, date: '2027-01-03' }), is.months['2027-01']], ['2027-01', { incomes: [{ name: 'Sửa máy', amount: 250000, date: '2027-01-03', id: 'i2' }], saving: 0 }]);
+eq('thu nhập tháng cộng cả khoản thu ghi theo ngày', [C.summary(is, '2026-12', '2026-12-22').income, C.summary(is, '2026-12', '2026-12-22').budget, C.summary(is, '2027-01', '2026-12-22').income], [15400000, 13400000, 250000]);
+eq('tìm khoản thu theo mã', [C.findIncome(is, 'i1').ym, C.findIncome(is, 'i1').k, C.findIncome(is, 'i1').item.amount, C.findIncome(is, 'không có'), C.findIncome(is, '')], ['2026-12', 1, 400000, null, null]);
+eq('tách hai loại khoản thu', [C.fixedIncomes(is.months['2026-12']).map(i => i.name), C.datedIncomes(is.months['2026-12']).map(i => i.name), C.fixedIncomes(undefined), C.datedIncomes(undefined)], [['Lương'], ['Bán hàng'], [], []]);
+eq('tháng chỉ có khoản thu ghi theo ngày thì chưa tính là đã nhập kế hoạch', [C.hasFixedPlan(is.months['2026-12']), C.hasFixedPlan(is.months['2027-01']), C.hasFixedPlan(undefined), C.hasFixedPlan({ incomes: [], saving: 500000 })], [true, false, false, true]);
+eq('sửa khoản thu cùng tháng: thay tại chỗ, không thêm dòng', [C.putIncome(is, { id: 'i1', name: 'Bán hàng online', amount: 450000, date: '2026-12-21' }), is.months['2026-12'].incomes.map(i => i.name), C.findIncome(is, 'i1').item], ['2026-12', ['Lương', 'Bán hàng online'], { name: 'Bán hàng online', amount: 450000, date: '2026-12-21', id: 'i1' }]);
+eq('sửa ngày sang tháng khác: khoản thu chuyển tháng, tháng cũ rỗng thì bỏ', [C.putIncome(is, { id: 'i2', name: 'Sửa máy', amount: 250000, date: '2026-12-30' }), '2027-01' in is.months, is.months['2026-12'].incomes.map(i => i.id || '')], ['2026-12', false, ['', 'i1', 'i2']]);
+eq('nhập lại giữ khoản thu ghi theo ngày', C.cleanState(JSON.parse(JSON.stringify(is))), is);
+eq('xóa khoản thu: trả về khoản đã xóa; tháng còn phần nhập tay thì giữ; vị trí sai thì không làm gì', [C.removeIncome(is, '2026-12', 2).id, is.months['2026-12'].incomes.length, C.removeIncome(is, '2026-12', 9), C.removeIncome(is, '2030-01', 0)], ['i2', 2, null, null]);
+is.months['2027-01'] = { incomes: [{ name: 'Bán tết', amount: 900000, date: '2027-01-05', id: 'i3' }], saving: 0 };
+eq('chép kế hoạch: chỉ chép phần nhập tay, giữ khoản thu ghi theo ngày của tháng nhận', [C.copyPlan(is, '2026-12', '2027-01'), is.months['2027-01']], [true, { incomes: [{ name: 'Lương', amount: 15000000 }, { name: 'Bán tết', amount: 900000, date: '2027-01-05', id: 'i3' }], saving: 2000000 }]);
+eq('chép kế hoạch: không có tháng nguồn hoặc trùng tháng thì thôi', [C.copyPlan(is, '2025-01', '2027-02'), C.copyPlan(is, '2026-12', '2026-12'), '2027-02' in is.months], [false, false, false]);
+eq('chép kế hoạch không đụng tới khoản thu ghi theo ngày của tháng nguồn', is.months['2026-12'].incomes.map(i => i.id || ''), ['', 'i1']);
+const odd = JSON.parse(JSON.stringify(is));
+odd.months['2026-12'].incomes = [
+  { name: 'Lương', amount: 15000000 },
+  { name: 'A', amount: 100000, date: '2026-12-05', id: 'k1' },
+  { name: 'B', amount: 100000, date: '2026-11-05', id: 'k2' },
+  { name: 'C', amount: 100000, date: '2026-12-06', id: 'k1' },
+  { name: 'D', amount: 100000, date: '2026-12-07' },
+  { name: 'E', amount: 100000, id: 'k5' },
+  { name: 'F', amount: 100000, date: '2026-02-31', id: 'k6' },
+  { name: 'G', amount: 100000, date: '2026-12-08', id: '"><img>' },
+  { name: 'H', amount: 100000, date: '2026-12-09', id: 'i3' }
+];
+const fixedUp = C.cleanState(odd);
+eq('khoản thu: ngày và mã chỉ giữ khi cả hai hợp lệ, ngày đúng tháng, mã không trùng; sai thì vẫn giữ tiền', [fixedUp.months['2026-12'].incomes.map(i => [i.name, i.date || '', i.id || '']), C.sum(fixedUp.months['2026-12'].incomes.map(i => i.amount))], [[['Lương', '', ''], ['A', '2026-12-05', 'k1'], ['B', '', ''], ['C', '', ''], ['D', '', ''], ['E', '', ''], ['F', '', ''], ['G', '', ''], ['H', '2026-12-09', 'i3']], 15800000]);
+eq('mã khoản thu không trùng nhau giữa các tháng', fixedUp.months['2027-01'].incomes.map(i => [i.name, i.id || '']), [['Lương', ''], ['Bán tết', '']]);
+throws('chặn khoản thu có số tiền chữ', () => { const x = JSON.parse(JSON.stringify(is)); x.months['2026-12'].incomes[1].amount = '400000'; C.cleanState(x); });
+}
+
 /* ---------- Trợ lý AI: các hàm không cần mạng ---------- */
 {
 const A = AI, T = '2026-12-22';
@@ -326,7 +364,7 @@ eq('câu hỏi', [A.isQuestion('tháng này ăn uống hết bao nhiêu'), A.isQ
 eq('ghi một câu không gửi số tiền nào của sổ', /\d\.\d{3}/.test(rq.content), false);
 eq('ghi một câu có gửi tên danh mục và câu gõ', /- Ăn uống/.test(rq.content) && /cà phê 30k/.test(rq.content), true);
 eq('ảnh đứng trước chữ', sq.content.map(b => b.type), ['image', 'text']);
-eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required, sq.schema.required], [false, ['kind', 'expenses', 'replace', 'whatif', 'lookup', 'change', 'answer', 'offer'], ['kind', 'source', 'rows', 'message', 'answer', 'seen', 'offer']]);
+eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required, sq.schema.required], [false, ['kind', 'expenses', 'incomes', 'replace', 'whatif', 'lookup', 'change', 'answer', 'offer'], ['kind', 'source', 'rows', 'message', 'answer', 'seen', 'offer']]);
 eq('nhận xét tối đa 5 ý', A.cleanReview({ points: Array.from({ length: 9 }, (_, i) => ({ tone: i ? 'x' : 'warn', text: ' ý ' + i })) }).map(p => p.tone + p.text).slice(0, 2).concat(A.cleanReview({ points: Array(9).fill({ tone: 'good', text: 'a' }) }).length), ['warný 0', 'infoý 1', 5]);
 
 /* ----- Màn trò chuyện: chọn mô hình, nhớ câu trước, đọc lại cuộc trò chuyện đã lưu ----- */
@@ -361,7 +399,7 @@ eq('nhớ: kể lại lượt đã xong, bỏ lượt lỗi', mem.split('\n'), [
   'Người dùng: tuần này cà phê hết bao nhiêu?',
   'Trợ lý: app đã lọc sổ theo điều kiện: từ 2026-12-01 đến 2026-12-22; nội dung có chữ: Cà phê, cafe, CF. Kết quả: 75.000 đ trong 2 khoản.',
   'Người dùng: [gửi 2 ảnh]',
-  'Trợ lý: đọc ảnh được 5 dòng giao dịch: 1 dòng chưa có trong sổ, 2 dòng đã có. Trạng thái: chưa ghi vào sổ.',
+  'Trợ lý: đọc ảnh được 5 dòng giao dịch: 1 khoản chi chưa có trong sổ, 1 khoản tiền vào chưa có trong sổ, 2 dòng đã có. Trạng thái: chưa ghi vào sổ.',
   'Người dùng: mua tai nghe 2 triệu trả góp 6 kỳ thì sao?',
   'Trợ lý: tính thử mua "Tai nghe" giá 2.000.000 đ, 6 kỳ, nguồn SPayLater. App đã hiện lịch trả, chưa ghi gì vào sổ.'
 ]);
@@ -482,7 +520,7 @@ const noteTalk = [
 const noteKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: noteTalk })));
 eq('lưu rồi đọc lại thẻ quét thông báo: giữ dòng, nguồn, số kỳ, chữ gốc, dấu vân tay', [noteKept[0].notes, noteKept[1].rows.length, noteKept[1].rows[3].src, noteKept[1].rows[3].n, noteKept[1].rows[0].raw, noteKept[1].rows[1].flags, noteKept[1].noteIds, noteKept[1].count, noteKept[1].left, noteKept[1].again], [4, 4, 's6', 3, recs[0].text, ['amount'], recs.map(r => r.id), 4, 7, false]);
 eq('lưu rồi đọc lại thẻ quét thông báo hai lần vẫn vậy', A.cleanThread({ v: 1, items: noteKept }), noteKept);
-eq('nhớ: kể lại lần quét thông báo', A.memory(noteKept, st).split('\n').slice(0, 2), ['Người dùng: [đưa 4 thông báo ngân hàng để ghi vào sổ]', 'Trợ lý: đọc 4 thông báo ngân hàng được 4 giao dịch: 2 khoản chi chưa có trong sổ, 0 khoản đã có. Trạng thái: chưa ghi vào sổ.']);
+eq('nhớ: kể lại lần quét thông báo', A.memory(noteKept, st).split('\n').slice(0, 2), ['Người dùng: [đưa 4 thông báo ngân hàng để ghi vào sổ]', 'Trợ lý: đọc 4 thông báo ngân hàng được 4 giao dịch: 2 khoản chi chưa có trong sổ, 1 khoản tiền vào chưa có trong sổ, 0 khoản đã có. Trạng thái: chưa ghi vào sổ.']);
 eq('một tin của người dùng là chữ, hoặc ảnh (có thể kèm chữ), hoặc thông báo', A.cleanThread({ v: 1, items: [{ role: 'user', text: 'chữ', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'a' }, { role: 'user', text: '', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'b' }, { role: 'user', text: '', notes: 999 }, { role: 'ai', kind: 'chat', say: 'c' }] }).filter(m => m.role === 'user').map(m => [m.text, m.pics, m.notes]), [['chữ', 2, 0], ['', 2, 0], ['', 0, 40]]);
 
 /* ---------- Sửa, xóa khoản đã ghi bằng lời ----------
@@ -553,6 +591,94 @@ const oddCards = A.cleanThread({ v: 1, items: [
   { role: 'user', text: 'c' }, card({ status: 'saved', rows: [{ id: 'x2', on: true, done: true, was: { note: '<b>', amount: 'nhiều', date: '2026-12-21' }, now: null }] })
 ] });
 eq('thẻ lưu sai khuôn: ghi là xong mà không có bản chụp thì coi như đã bỏ; dòng trùng, dòng rác bị loại; thẻ đang mở không giữ bản chụp', [oddCards[1].status, oddCards[3].rows, oddCards[5].status, oddCards[5].rows[0].done], ['dropped', [{ id: 'x2', on: false, n: 0, done: false, was: null, now: null }, { id: 'x3', on: true, n: 6, done: false, was: null, now: null }], 'dropped', false]);
+}
+
+/* ---------- Tiền vào: bot đề xuất khoản thu ----------
+   AI chỉ chép tên, số tiền, ngày. App soát lại, tự dò xem khoản thu đã có trong sổ chưa, rồi mới cho bạn bấm Lưu. */
+{
+const si = C.defaults();
+si.months['2026-12'] = { incomes: [
+  { name: 'Lương', amount: 15000000 },
+  { name: 'Bán hàng', amount: 400000, date: '2026-12-20', id: 'i1' },
+  { name: 'Bán hàng', amount: 400000, date: '2026-12-21', id: 'i2' }
+], saving: 2000000 };
+const inc = (note, amount, date) => ({ note, amount, date });
+const rowsOf = list => list.map(([note, amount, date, flags]) => ({ note, amount, date, flags: flags || [], had: null, near: null }));
+const ci = A.cleanIncomes([inc(' Bán  hàng ', 400000, T), inc('x', 500, T), inc('Thưởng', 2000000, '2020-01-01'), null, inc('Mẹ cho', 2000000, '')], T);
+eq('soát khoản thu: bỏ số tiền lạ; ngày lạ thì lấy hôm nay và gắn cờ; không có ngày thì lấy hôm nay', [ci.dropped, ci.items], [2, [
+  { note: 'Bán hàng', amount: 400000, date: T, flags: [], had: null, near: null },
+  { note: 'Thưởng', amount: 2000000, date: T, flags: ['date'], had: null, near: null },
+  { note: 'Mẹ cho', amount: 2000000, date: T, flags: [], had: null, near: null }
+]]);
+eq('soát khoản thu: rác thì thành danh sách rỗng', [A.cleanIncomes(null, T), A.cleanIncomes('abc', T)], [{ items: [], dropped: 0 }, { items: [], dropped: 0 }]);
+
+const m1 = A.matchIncomes(rowsOf([['bán hàng', 400000, '2026-12-21'], ['bán hàng', 400000, '2026-12-21'], ['bán hàng', 400000, '2026-12-22'], ['bán hàng', 400000, '2026-12-20']]), si, true);
+eq('dò khoản thu (câu gõ, thông báo): chỉ khớp cùng ngày cùng số tiền, mỗi khoản trong sổ khớp một dòng, khác ngày là khoản mới', [m1.map(r => r.had && r.had.date), m1.map(r => r.near)], [['2026-12-21', null, null, '2026-12-20'], [null, null, null, null]]);
+const m2 = A.matchIncomes(rowsOf([['ck đến', 400000, '2026-12-22'], ['ck đến', 400000, '2026-12-19'], ['ck đến', 400000, '2026-12-24']]), si, false);
+eq('dò khoản thu (đọc ảnh): nới 1 ngày', m2.map(r => r.had && r.had.date), ['2026-12-21', '2026-12-20', null]);
+const m3 = A.matchIncomes(rowsOf([['ck đến', 400000, '2026-12-23', ['nodate']], ['ck đến', 400000, '2026-12-25', ['nodate']]]), si, true);
+eq('dò khoản thu: dòng không rõ ngày thì nới 3 ngày, lấy khoản gần ngày nhất', m3.map(r => r.had && r.had.date), ['2026-12-21', null]);
+const m4 = A.matchIncomes(rowsOf([['Lương tháng 12', 15000000, '2026-12-05'], ['Lương tháng 12', 15000000, '2026-12-06'], ['Lương', 15000000, '2027-01-05']]), si, true);
+eq('dò khoản thu: đúng số tiền của thu nhập dự kiến cùng tháng thì coi là đã có, chỉ một lần', m4.map(r => [r.had && r.had.name, r.had && r.had.date, r.near]), [['Lương', '', null], [null, null, null], [null, null, null]]);
+const m5 = A.matchIncomes(rowsOf([['Lương tháng 12', 14850000, '2026-12-05'], ['thưởng', 14000000, '2026-12-06'], ['lương về', 5000000, '2026-12-07'], ['tiền lương thưởng', 300000, '2026-12-08'], ['bán hàng', 400000, '2026-12-09'], ['lương', 5000000, '2027-01-07']]), si, true);
+eq('dò khoản thu: gần giống thu nhập dự kiến cùng tháng (lệch không quá 10%, hoặc có tên nó) thì đánh dấu để hỏi, không coi là đã có', m5.map(r => [Boolean(r.had), r.near]), [[false, { name: 'Lương', amount: 15000000 }], [false, { name: 'Lương', amount: 15000000 }], [false, { name: 'Lương', amount: 15000000 }], [false, { name: 'Lương', amount: 15000000 }], [false, null], [false, null]]);
+eq('dò khoản thu: lệch quá 10% và không có tên thì là khoản mới', A.matchIncomes(rowsOf([['thưởng tết', 13400000, '2026-12-06'], ['thưởng tết', 16600000, '2026-12-06']]), si, true).map(r => r.near), [null, null]);
+eq('dò khoản thu: khoản đã ghi từ thông báo trước thì không đem ra dò', [A.matchIncomes(rowsOf([['bán hàng', 400000, '2026-12-21']]), si, true, ['i2'])[0].had, A.matchIncomes(rowsOf([['bán hàng', 400000, '2026-12-21']]), si, true, [])[0].had], [null, { name: 'Bán hàng', date: '2026-12-21' }]);
+const again = rowsOf([['bán hàng', 400000, '2026-12-21']]);
+again[0].had = { name: 'cũ', date: '' }; again[0].near = { name: 'cũ', amount: 1 };
+eq('dò lại thì bỏ kết quả lần trước; sổ chưa có kế hoạch tháng nào thì không khớp gì', [A.matchIncomes(again, C.defaults(), true)[0].had, again[0].near], [null, null]);
+
+const bun = { note: 'bún', amount: 45000, date: T, category: 'Ăn uống', source: 'Tiền mặt', need: 'can', periods: 0 };
+const onlyIn = A.interpret({ kind: 'expenses', expenses: [], incomes: [inc('Lương', 15000000, T)], replace: false, answer: '' }, si, T);
+eq('câu chỉ có tiền vào: thành đề xuất khoản thu', [onlyIn.kind, onlyIn.items, onlyIn.ins.map(x => [x.note, x.amount, x.date]), onlyIn.dropped, onlyIn.replace], ['expenses', [], [['Lương', 15000000, T]], 0, false]);
+const both = A.interpret({ kind: 'expenses', expenses: [bun], incomes: [inc('Bán hàng', 400000, T), inc('rác', 12, T)], replace: true, answer: '' }, si, T);
+eq('một câu có cả thu lẫn chi: ghi cùng lúc, đếm khoản bị bỏ, giữ cờ sửa đề xuất', [both.kind, both.items.length, both.ins.length, both.dropped, both.replace], ['expenses', 1, 1, 1, true]);
+const none = A.interpret({ kind: 'expenses', expenses: [], incomes: [inc('rác', 12, T)], answer: '' }, si, T);
+eq('không có khoản nào hợp lệ thì hỏi lại, gợi ý cả cách gõ khoản thu', [none.kind, /cơm trưa 45k/.test(none.say), /lương về 15 triệu/.test(none.say)], ['unclear', true, true]);
+eq('trả lời kiểu cũ không có phần incomes vẫn đọc được', A.interpret({ kind: 'expenses', expenses: [bun], answer: '' }, si, T).ins, []);
+
+const iq = A.askRequest('lương về 15tr', si, T, '');
+eq('khuôn trả lời có phần incomes: tên, số tiền, ngày, đóng kín', [iq.schema.properties.incomes.type, iq.schema.properties.incomes.items.required, iq.schema.properties.incomes.items.additionalProperties, iq.schema.properties.incomes.items.properties.amount.type], ['array', ['note', 'amount', 'date'], false, 'integer']);
+eq('dòng ghi khoản thu: mức suy nghĩ thấp, không gửi khoản thu nào của sổ', [iq.effort, /400\.000|15\.000\.000|Bán hàng/.test(iq.content), /lương về 15tr/.test(iq.content)], ['low', false, true]);
+eq('lời dặn gọn cũng có quy tắc cho tiền vào', [/Quy tắc cho incomes \(tiền vào\)/.test(iq.system), /"mẹ cho 2 triệu" là tiền vào, "cho mẹ 2 triệu" là khoản chi/.test(iq.system), /incomes là \[\]/.test(iq.system)], [true, true, true]);
+const fsheet = A.facts(si, '2026-12', T, true);
+eq('bảng số liệu: thu nhập gồm cả khoản thu ghi theo ngày; chỉ gửi hai con số tổng, không gửi tên từng khoản thu', [/thu nhập 15\.800\.000/.test(fsheet), /có 2 khoản thu ghi theo ngày, tổng 800\.000; phần còn lại, 15\.000\.000, là thu nhập dự kiến/.test(fsheet), /Bán hàng/.test(fsheet)], [true, true, false]);
+eq('bảng số liệu: tháng không có khoản thu ghi theo ngày thì không thêm dòng đó', /khoản thu ghi theo ngày/.test(A.facts(st, '2026-12', T, true)), false);
+
+const inTalk = [
+  { role: 'user', text: 'bán hàng được 400k, ăn bún 45k', pics: 0, at: 1 },
+  { role: 'ai', kind: 'expenses', at: 2, cost: 300, model: 'claude-opus-5-6', sent: ['x'],
+    items: [{ note: 'bún', amount: 45000, date: T, cat: 'c1', src: 's1', need: 'can', periods: 0, n: 0, flags: [], on: true }],
+    ins: [{ note: 'Bán hàng', amount: 400000, date: T, flags: [], had: null, near: null, on: true }, { note: 'Lương tháng 12', amount: 14850000, date: T, flags: [], had: null, near: { name: 'Lương', amount: 15000000 }, on: false }],
+    status: 'saved', ids: ['e9'], inIds: ['i9'], dropped: 0, say: '', swapped: false },
+  { role: 'user', text: 'lương về 15tr', pics: 0, at: 3 },
+  { role: 'ai', kind: 'expenses', at: 4, cost: 300, model: 'claude-opus-5-6', sent: [], items: [],
+    ins: [{ note: 'Lương', amount: 15000000, date: T, flags: [], had: { name: 'Lương', date: '' }, near: null, on: false }],
+    status: 'open', ids: [], inIds: [], dropped: 0, say: '', swapped: false }
+];
+const inKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: inTalk })));
+eq('lưu rồi đọc lại thẻ có khoản thu: giữ dòng, dấu đã có, dấu gần giống, mã các khoản đã ghi', [inKept.length, inKept[1].ins, inKept[1].inIds, inKept[3].items, inKept[3].ins], [4, inTalk[1].ins, ['i9'], [], inTalk[3].ins]);
+eq('lưu rồi đọc lại thẻ có khoản thu hai lần vẫn vậy', A.cleanThread({ v: 1, items: inKept }), inKept);
+eq('nhớ: kể lại khoản thu, gọi rõ khoản chi và khoản thu; khoản chưa tích vì có thể đã có thì nói rõ', A.memory(inKept, si).split('\n'), [
+  'Người dùng: bán hàng được 400k, ăn bún 45k',
+  'Trợ lý: đề xuất ghi 1 khoản chi: bún 45.000 đ, ngày 2026-12-22, danh mục Ăn uống, nguồn Tiền mặt; và 1 khoản thu (tiền vào): Bán hàng 400.000 đ, ngày 2026-12-22. Trạng thái: đã ghi vào sổ.',
+  'Người dùng: lương về 15tr',
+  'Trợ lý: đề xuất ghi 1 khoản thu chưa tích, chờ người dùng tự quyết, vì app thấy có thể đã có trong sổ. Trạng thái: chưa ghi vào sổ.'
+]);
+const oddIn = A.cleanThread({ v: 1, items: [{ role: 'user', text: 'a' }, { role: 'ai', kind: 'expenses', items: [], ins: [
+  { note: '<b>x</b>', amount: 400000, date: T, flags: 'abc', had: 'có', near: { name: 'Lương', amount: 'nhiều' } },
+  { note: 'thiếu ngày', amount: 400000 }, { note: 'tiền lạ', amount: 5, date: T }, null
+], status: 'saved', ids: [], inIds: ['i1', 7, 'i2'] }, { role: 'user', text: 'b' }, { role: 'ai', kind: 'expenses', items: [], ins: [] }] });
+eq('thẻ khoản thu lưu sai khuôn: dòng rác bị loại, dấu rác thành rỗng; thẻ không còn dòng nào thì thành lượt chưa có câu trả lời', [oddIn.length, oddIn[1] && oddIn[1].ins, oddIn[1] && oddIn[1].inIds, oddIn[3] && oddIn[3].kind], [4, [{ note: '<b>x</b>', amount: 400000, date: T, flags: [], had: null, near: null, on: true }], ['i1', 'i2'], 'error']);
+const scanIn = A.cleanScan({ kind: 'statement', source: '', message: '', rows: [
+  { date: '2026-12-21', amount: 400000, note: 'CK den', category: 'Khác', need: 'can', flow: 'in' },
+  { date: '2026-12-21', amount: 80000, note: 'Petrolimex', category: 'Đi lại', need: 'can', flow: 'out' }
+] }, si, T);
+A.matchIncomes(scanIn.rows.filter(x => x.flow === 'in'), si, false);
+const scanCard = { role: 'ai', kind: 'scan', at: 2, cost: 9, model: 'claude-opus-5-6', sent: [], rows: scanIn.rows.map(r => Object.assign({}, r, { on: r.flow === 'out' })), status: 'saved', ids: ['e7'], inIds: ['i7'], src: 's2', message: '', dropped: 0, pics: 1 };
+const scanKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: [{ role: 'user', text: '', pics: 1, at: 1 }, scanCard] })));
+eq('thẻ đọc ảnh có tiền vào: lưu rồi đọc lại giữ dấu đã có và mã khoản thu đã ghi', [scanKept[1].rows.map(x => [x.flow, x.had && x.had.date, x.on]), scanKept[1].inIds], [[['in', '2026-12-21', false], ['out', null, true]], ['i7']]);
+eq('nhớ: thẻ đọc ảnh đã lưu kể rõ mấy khoản chi, mấy khoản thu', A.memory(scanKept, si).split('\n')[1], 'Trợ lý: đọc ảnh được 2 dòng giao dịch: 1 khoản chi chưa có trong sổ, 1 dòng đã có. Trạng thái: đã ghi 1 khoản chi và 1 khoản thu vào sổ.');
 }
 
 }
@@ -693,6 +819,30 @@ show();
     queue = [good(Object.assign({}, empty, { kind: 'chat', answer: 'ok' }))]; seen = [];
     r = await AI.ask('cà phê 30k', s2, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
     eq('dòng ghi sổ: mức suy nghĩ thấp, lời dặn gọn', [seen[0] && seen[0].body.output_config.effort, seen[0] && /Shortcut Input/.test(seen[0].body.system), seen[0] && seen[0].body.max_tokens, 'offer' in r], ['low', false, 6000, false]);
+    // Tiền vào: một câu có cả thu lẫn chi thành một thẻ. App tự dò khoản thu với sổ ngay trên máy, không gửi khoản thu nào của sổ cho AI.
+    const sIn = C.defaults();
+    sIn.months['2026-12'] = { incomes: [{ name: 'Lương', amount: 15000000 }, { name: 'Bán hàng', amount: 400000, date: '2026-12-22', id: 'thu-tay' }, { name: 'Bán hàng', amount: 250000, date: '2026-12-23', id: 'thu-tb' }], saving: 0 };
+    queue = [good(Object.assign({}, empty, { kind: 'expenses', expenses: [{ note: 'Bún', amount: 45000, date: '2026-12-22', category: 'Ăn uống', source: 'Tiền mặt', need: 'can', periods: 0 }], incomes: [{ note: 'Bán hàng', amount: 400000, date: '2026-12-22' }, { note: 'Bán hàng', amount: 400000, date: '2026-12-22' }, { note: 'Lương tháng 12', amount: 14850000, date: '2026-12-22' }] }))]; seen = [];
+    r = await AI.ask('ăn bún 45k, bán 2 đơn mỗi đơn 400k, lương về 14tr850', sIn, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
+    const told6 = seen.length ? seen[0].body.messages[0].content : '';
+    eq('câu có cả thu lẫn chi: một thẻ; khoản thu được dò với sổ ngay trên máy', [r.kind, r.items && r.items.length, r.ins && r.ins.map(x => [Boolean(x.had), x.near && x.near.name])], ['expenses', 1, [[true, null], [false, null], [false, 'Lương']]]);
+    eq('ghi khoản thu: khuôn có phần incomes; không gửi khoản thu nào của sổ', [seen.length, seen[0] && seen[0].body.output_config.format.schema.required.includes('incomes'), /15\.000\.000|400\.000|250\.000|thu-tay/.test(told6)], [1, true, false]);
+    // Tiền vào trong thông báo ngân hàng và trong ảnh sao kê: cũng dò với các khoản thu đã ghi.
+    const inNotes = AI.parseNotes('@@ 22/12/2026 10:00 | TCB | TK 1903: +400,000 VND. ND: KH chuyen tien\n@@ 23/12/2026 11:00 | TCB | TK 1903: +250,000 VND. ND: KH chuyen tien', '2026-12-23');
+    const inRows = { message: '', rows: [
+      { ref: 1, date: '2026-12-22', amount: 400000, note: 'KH chuyển tiền', category: 'Khác', source: '', need: 'can', flow: 'in' },
+      { ref: 2, date: '2026-12-23', amount: 250000, note: 'KH chuyển tiền', category: 'Khác', source: '', need: 'can', flow: 'in' }
+    ] };
+    queue = [good(inRows)]; seen = [];
+    r = await AI.notes(inNotes, sIn, '2026-12-23', undefined, ['thu-tb'], cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('quét thông báo có tiền vào: khoản thu tự ghi cùng ngày thì khớp; khoản đã ghi từ thông báo trước thì không đem ra dò', r.rows && r.rows.map(x => [x.flow, x.had && x.had.date, x.match, x.flags]), [['in', '2026-12-22', null, []], ['in', null, null, []]]);
+    eq('quét thông báo có tiền vào: không gửi khoản thu nào của sổ', seen.length === 1 && !/15\.000\.000|thu-tay|Bán hàng/.test(seen[0].body.messages[0].content), true);
+    queue = [good(inRows)]; seen = [];
+    r = await AI.notes(inNotes, sIn, '2026-12-23', undefined, [], cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('đọc lại thông báo cũ có tiền vào: dò với mọi khoản thu', r.rows && r.rows.map(x => x.had && x.had.date), ['2026-12-22', '2026-12-23']);
+    queue = [good({ kind: 'statement', source: '', rows: [{ date: '2026-12-23', amount: 400000, note: 'CK den', category: 'Khác', need: 'can', flow: 'in' }, { date: '2026-12-26', amount: 250000, note: 'CK den', category: 'Khác', need: 'can', flow: 'in' }, { date: '2026-12-26', amount: 14000000, note: 'Luong T12', category: 'Khác', need: 'can', flow: 'in' }], message: '', answer: '', seen: '', offer: 'none' })]; seen = [];
+    r = await AI.scan([{ type: 'image/jpeg', data: 'AAAA' }], sIn, '2026-12-27', undefined, '', '', cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('ảnh sao kê có tiền vào: dò khoản thu, nới 1 ngày; gần giống lương nhập sẵn thì đánh dấu', r.rows && r.rows.map(x => [x.had && x.had.date, x.near && x.near.name]), [['2026-12-22', null], [null, null], [null, 'Lương']]);
   } catch (e) {
     eq('phần gửi đi chạy hết', String(e), 'không lỗi');
 

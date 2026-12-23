@@ -205,6 +205,14 @@ main { max-width: 680px; margin: 0 auto; padding: 8px 16px 16px; display: grid; 
 .item b { font-weight: 600; overflow-wrap: anywhere; }
 .item .grow { display: grid; gap: 1px; }
 .item .meta { font-size: 13.5px; color: var(--dim); }
+/* Khoản thu: biểu tượng và số tiền màu xanh lá; thẻ Các khoản thu ở trang Kế hoạch chia hai phần, mỗi phần có một dòng tiêu đề nhỏ. */
+.ico.in { background: color-mix(in srgb, var(--good) 15%, var(--card)); color: var(--good); }
+.sub-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 14px 0 2px; font-size: 13.5px; font-weight: 650; color: var(--dim); }
+.card h2 + .sub-h { margin-top: 0; }
+.sub-h .num { font-weight: 500; }
+.incomes > .btn.wide { margin-top: 10px; }
+.incomes > .link { display: block; margin: 0 auto; }
+.empty > .link { margin-top: 6px; }
 .item:active, button.cat:active { background: var(--fill); }
 .chev { flex: none; width: 18px; height: 18px; color: var(--dim); }
 .day { display: flex; justify-content: space-between; margin: 0 0 4px; font-size: 13.5px; font-weight: 600; color: var(--dim); }
@@ -236,8 +244,8 @@ button.cat { width: calc(100% + 16px); margin: 0 -8px; padding: 9px 8px; border:
 .btn.wide { width: 100%; }
 .btn:active, .link:active, .filters button:active, .del:active { transform: scale(.97); }
 /* Nút thêm đứng riêng đầu trang (Thêm khoản nợ, Thêm quỹ). */
-.col > .btn.wide:not(.danger) { background: var(--soft); color: var(--main-text); }
-.col > .btn.wide:not(.danger)::before { content: "+"; margin-right: 8px; font-weight: 500; }
+.col > .btn.wide:not(.danger), .incomes > .btn.wide { background: var(--soft); color: var(--main-text); }
+.col > .btn.wide:not(.danger)::before, .incomes > .btn.wide::before { content: "+"; margin-right: 8px; font-weight: 500; }
 .link { border: 0; background: none; color: var(--main-text); font-weight: 650; padding: 10px 4px; min-height: 44px; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .actions .btn { flex: 1; }
@@ -499,6 +507,7 @@ dialog[open]::backdrop { animation: fade .25s; }
 .prop.off .check b, .prop.off .check .num { color: var(--dim); font-weight: 500; }
 .tag.new { background: var(--soft); color: var(--main-text); }
 .tag.had { background: var(--fill); color: var(--dim); }
+.tag.in { background: color-mix(in srgb, var(--good) 15%, var(--card)); color: var(--good); }
 /* Nguyên văn một thông báo ngân hàng, nằm dưới dòng đọc ra từ nó. Hiện cả khi dòng đang bỏ tích, để bạn đối chiếu. */
 .raw { margin: 0; padding: 7px 10px; border-left: 3px solid var(--line); border-radius: 4px 10px 10px 4px; background: var(--fill); color: var(--dim); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .prop > .raw { margin-left: 38px; }
