@@ -466,8 +466,51 @@
     const cat = state.cats.find(c => c.id === e.cat), due = C.firstDue(src, e.date).dueDay;
     return { id, ...(due ? { dueDay: due } : {}), name: `${src.name}: ${e.note || cat.name}`.slice(0, 300), items: C.buildItems(src.fees, e.amount, n, start, rate || 0, { date: e.date, dueDay: due }), ...(rate ? { rate } : {}) };
   };
+  /* ---------- Ghi, sửa, xóa một khoản chi trong sổ ----------
+     Dùng chung cho form Sửa khoản chi và cho Trợ lý AI (sửa, xóa bằng lời), để hai nơi luôn theo cùng một luật về khoản nợ trả sau.
+     Các hàm này chưa lưu xuống máy; nơi gọi tự gọi commit. */
+  // Khoản nợ trả sau gắn với một khoản chi, cùng kỳ trả đang có của nó: số kỳ, tháng kỳ đầu, lãi phí. Không gắn thì null.
+  function linkOf(e) {
+    const debt = e && e.debtId && state.debts.find(d => d.id === e.debtId);
+    return debt ? { debt, count: debt.items.length, first: debt.items[0] ? debt.items[0].month : C.firstDue(state.srcs.find(s => s.id === e.src), e.date).month, rate: debt.rate || 0 } : null;
+  }
+  // Không đụng tới tiền, nguồn và kỳ trả thì giữ nguyên các kỳ, kể cả kỳ đã chỉnh tay.
+  const keepsDebt = (link, old, next, n, start, rate) => Boolean(link) && C.isLater(state, next.src) && next.src === old.src && next.amount === old.amount && n === link.count && start === link.first && rate === link.rate;
+  /* Ghi khoản chi `next` vào sổ: thêm mới khi old rỗng, hoặc thay cho khoản cũ `old` (cùng mã).
+     n, start, rate: số kỳ, tháng kỳ đầu và lãi phí; chỉ dùng khi nguồn của next là trả sau.
+     Trả về '' nếu được, hoặc câu báo lý do không ghi được (khi đó sổ chưa đổi gì). check = true: chỉ xem có ghi được không, không đổi gì. */
+  function putExpense(old, next, n, start, rate, check) {
+    const link = linkOf(old), linked = link && link.debt, keep = keepsDebt(link, old, next, n, start, rate);
+    if (linked && !keep && linked.gone) return 'Khoản trả sau này đã thanh toán xong nên không đổi số tiền, nguồn hay kỳ được nữa.';
+    if (linked && !keep && linked.items.some(i => i.paid)) return 'Khoản trả sau này đã có kỳ trả rồi. Hãy bỏ tích hoặc sửa các kỳ ở mục Nợ.';
+    if (check) return '';
+    const src = state.srcs.find(s => s.id === next.src);
+    if (keep) {
+      next.debtId = linked.id;
+      const due = C.firstDue(src, next.date).dueDay;
+      if (next.date !== old.date && due) linked.dueDay = due;
+    } else {
+      if (linked) state.debts = state.debts.filter(d => d.id !== linked.id);
+      if (C.isLater(state, next.src)) {
+        const debt = makeDebt(src, next, linked ? linked.id : uid('d'), n, start, rate);
+        state.debts.push(debt); next.debtId = debt.id;
+      }
+    }
+    const at = old ? state.expenses.findIndex(e => e.id === old.id) : -1;
+    if (at >= 0) state.expenses[at] = next; else state.expenses.push(next);
+    return '';
+  }
+  // Xóa một khoản chi khỏi sổ, cùng khoản nợ trả sau của nó. Trả về '' nếu được, hoặc câu báo lý do không xóa được. check = true: chỉ xem.
+  function dropExpense(old, check) {
+    const link = linkOf(old), linked = link && link.debt;
+    if (linked && !linked.gone && linked.items.some(i => i.paid)) return 'Khoản trả sau này đã có kỳ trả rồi. Hãy xóa khoản nợ ở mục Nợ trước.';
+    if (check) return '';
+    state.expenses = state.expenses.filter(x => x.id !== old.id);
+    if (linked) state.debts = state.debts.filter(d => d.id !== linked.id);
+    return '';
+  }
   // Số kỳ chọn được: theo biểu phí của nguồn, chưa có biểu phí thì danh sách chung.
-  const tenors = (src, extra) => [...new Set((src && src.fees ? Object.keys(src.fees.rates).map(Number) : src && !src.id ? [...Array.from({ length: 24 }, (_, i) => i + 1), 36, 48, 60] : [1, 2, 3, 6, 9, 12]).concat(extra || []))].sort((a, b) => a - b);
+  const tenors =(src, extra) => [...new Set((src && src.fees ? Object.keys(src.fees.rates).map(Number) : src && !src.id ? [...Array.from({ length: 24 }, (_, i) => i + 1), 36, 48, 60] : [1, 2, 3, 6, 9, 12]).concat(extra || []))].sort((a, b) => a - b);
   function schedHTML(items, due) {
     const total = C.sum(items.map(i => i.amount)), fee = C.sum(items.map(i => i.fee || 0));
     const at = m => (due ? `${dm(C.onDay(m, due))}/${m.slice(0, 4)}` : monthName(m));
@@ -569,23 +612,10 @@
       const later = C.isLater(state, next.src);
       const n = Number(f.elements.count.value), start = f.elements.first.value, rate = later ? C.parseRate(f.elements.rate.value) : 0;
       if (Number.isNaN(rate)) return 'Lãi, phí mỗi tháng từ 0 đến 20%.';
-      // Không đụng tới tiền, nguồn và kỳ trả thì giữ nguyên các kỳ, kể cả kỳ đã chỉnh tay.
-      const keep = linked && later && next.src === old.src && amount === old.amount && n === count && start === first && rate === oldRate;
-      if (linked && !keep && linked.gone) return 'Khoản trả sau này đã thanh toán xong nên không đổi số tiền, nguồn hay kỳ được nữa.';
-      if (linked && !keep && linked.items.some(i => i.paid)) return 'Khoản trả sau này đã có kỳ trả rồi. Hãy bỏ tích hoặc sửa các kỳ ở mục Nợ.';
-      if (keep) {
-        next.debtId = linked.id;
-        const due = C.firstDue(srcOf(next.src), date).dueDay;
-        if (date !== old.date && due) linked.dueDay = due;
-      } else {
-        if (linked) state.debts = state.debts.filter(d => d.id !== linked.id);
-        if (later) {
-          const debt = makeDebt(srcOf(next.src), next, linked ? linked.id : uid('d'), n, start, rate);
-          state.debts.push(debt); next.debtId = debt.id;
-        }
-      }
+      // Luật về khoản nợ trả sau (giữ các kỳ, làm lại, hay chặn vì đã có kỳ trả) nằm ở putExpense, dùng chung với Trợ lý AI.
+      const bad = putExpense(old, next, n, start, rate);
+      if (bad) return bad;
       if (later) plan.learn(srcOf(next.src));
-      if (old) state.expenses[state.expenses.indexOf(old)] = next; else state.expenses.push(next);
       ym = C.monthOf(date);
       commit(old ? 'Đã sửa' : 'Đã ghi ' + fmt(amount) + ' đ');
     });
@@ -604,11 +634,12 @@
     form.elements.date.addEventListener('change', sync);
     const del = $('[data-del]', form);
     if (del) del.addEventListener('click', () => {
-      if (linked && !linked.gone && linked.items.some(i => i.paid)) { $('.err', form).textContent = 'Khoản trả sau này đã có kỳ trả rồi. Hãy xóa khoản nợ ở mục Nợ trước.'; return; }
+      const bad = dropExpense(old, true);
+      if (bad) { $('.err', form).textContent = bad; return; }
       dlg.close();
       confirmBox('Xóa khoản chi?', `${old.note || 'Khoản chi'}: ${fmt(old.amount)} đ${linked ? '. Các kỳ trả sau của nó cũng bị xóa.' : ''}`, 'Xóa', () => {
-        state.expenses = state.expenses.filter(x => x.id !== old.id);
-        if (linked) state.debts = state.debts.filter(d => d.id !== linked.id);
+        const stop = dropExpense(old);
+        if (stop) { toast(stop); return; }
         commit('Đã xóa');
       });
     });
@@ -892,12 +923,13 @@
 
   /* ---------- Trợ lý AI ----------
      Phần nói chuyện với AI nằm ở ai.js. Ở đây chỉ là giao diện: màn trò chuyện, thẻ đề xuất, nút lưu.
-     AI chỉ đề xuất. Phải bấm Lưu thì mới ghi vào sổ. */
+     AI chỉ đề xuất. Phải bấm Lưu thì mới ghi vào sổ; sửa, xóa khoản đã ghi cũng vậy, phải bấm Sửa hoặc Xóa trên thẻ. */
   const I_CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
   const I_SEND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
   const I_SET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
   const I_STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.9 4.9 1.8-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8zM18.5 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg>';
   const I_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const I_BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>';
   const srcById = id => state.srcs.find(s => s.id === id) || state.srcs[0];
   const catById = id => state.cats.find(c => c.id === id) || state.cats[state.cats.length - 1];
   const optionsOf = (list, id) => list.map(x => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -907,6 +939,9 @@
   // Cuộc trò chuyện với Trợ lý: một mảng các tin, cứ một tin của người dùng rồi tới một tin của trợ lý.
   // Nạp từ máy khi mở Trợ lý lần đầu, lưu lại sau mỗi thay đổi. Nó nằm riêng, không vào file sao lưu (xem ai.js).
   let chat = null;
+  // Lần sửa, xóa bằng lời gần nhất: thẻ nào (m), sổ trước đó (before) và sổ ngay sau đó (after), để bấm Hoàn tác.
+  // Chỉ nằm trong bộ nhớ: tải lại trang là mất, và chỉ dùng được khi sổ vẫn y như lúc vừa đổi xong.
+  let chatUndo = null;
   // backToChat: từ màn trò chuyện bấm sang một hộp khác (sửa một khoản chi, cài đặt Trợ lý). Hộp đó đóng thì mở lại cuộc trò chuyện.
   let backToChat = false;
   // Đóng hộp thoại thì hủy yêu cầu đang chờ và thu hồi ảnh xem trước.
@@ -920,12 +955,12 @@
   // Thẻ trong trang Cài đặt.
   function aiCard() {
     const cfg = A.loadCfg();
-    return `<section class="card"><h2>Trợ lý AI</h2><p class="dim small" style="margin:0 0 12px">${cfg.key ? `Đang bật với key ${esc(A.keyTail(cfg.key))}, mô hình ${esc(A.modelOf(cfg.model).name)}.` : 'Trò chuyện để ghi khoản chi, hỏi sổ, đọc ảnh sao kê; thêm nhận xét tháng. Cần API key của riêng bạn và có mạng.'}</p>
+    return `<section class="card"><h2>Trợ lý AI</h2><p class="dim small" style="margin:0 0 12px">${cfg.key ? `Đang bật với key ${esc(A.keyTail(cfg.key))}, mô hình ${esc(A.modelOf(cfg.model).name)}.` : 'Trò chuyện để ghi khoản chi, sửa hoặc xóa khoản đã ghi, hỏi sổ, đọc ảnh sao kê, quét thông báo ngân hàng; thêm nhận xét tháng. Cần API key của riêng bạn và có mạng.'}</p>
       <div class="actions">${cfg.key ? '<button class="btn primary" data-act="assistant">Mở Trợ lý</button><button class="btn" data-act="ai-setup">Đổi key, mô hình</button>' : '<button class="btn primary" data-act="ai-setup">Bật Trợ lý AI</button>'}</div></section>`;
   }
 
   /* Màn trò chuyện. Mỗi tin là một khối có data-m là số thứ tự của nó trong mảng chat.
-     Thẻ đề xuất và thẻ đọc ảnh giữ trạng thái ngay trong tin đó (status: open, saved, dropped),
+     Thẻ đề xuất, thẻ đọc ảnh và thẻ quét thông báo giữ trạng thái ngay trong tin đó (status: open, saved, dropped),
      nên nhiều thẻ cùng mở vẫn không lẫn nhau, và đóng app mở lại vẫn còn. */
   function assistant() {
     if (!A.loadCfg().key) { aiSetup(); return; }
@@ -939,26 +974,34 @@
         <div class="chat-pre"></div>
         <p class="err" role="alert"></p>
         <div class="chat-box">
-          <div class="chat-opts"><button type="button" class="opt" data-x="pick">${I_CAM}<span>Đọc ảnh</span></button><label class="opt model"><span data-model></span><select name="model" aria-label="Mô hình AI">${A.MODELS.map(m => `<option value="${m.id}">${esc(`${m.short} · ${m.tag}`)}</option>`).join('')}</select></label></div>
+          <div class="chat-opts"><button type="button" class="opt cam" data-x="pick" aria-label="Đọc ảnh">${I_CAM}<span>Đọc ảnh</span></button><button type="button" class="opt note" data-x="notes" aria-label="Quét thông báo">${I_BELL}<span><span class="long">Quét </span>thông báo</span></button><label class="opt model"><span data-model></span><select name="model" aria-label="Mô hình AI">${A.MODELS.map(m => `<option value="${m.id}">${esc(`${m.short} · ${m.tag}`)}</option>`).join('')}</select></label></div>
           <div class="chat-in"><textarea name="q" rows="1" maxlength="${A.MAX_TEXT}" aria-label="Tin nhắn cho Trợ lý" placeholder="Gõ khoản chi hoặc câu hỏi"></textarea><button class="send" aria-label="Gửi">${I_SEND}</button></div>
         </div>
         <input type="file" name="pics" accept="image/*" multiple hidden>
+        <input type="file" name="notes" accept=".txt,text/plain" hidden>
       </div>
     </form>`;
     const form = $('form', dlg), f = form.elements, log = $('.chat-log', form), pre = $('.chat-pre', form), err = $('.err', form);
-    const sendBtn = $('.send', form), pickBtn = $('[data-x="pick"]', form), newBtn = $('[data-x="new"]', form), modelText = $('[data-model]', form);
+    const sendBtn = $('.send', form), pickBtn = $('[data-x="pick"]', form), noteBtn = $('[data-x="notes"]', form), newBtn = $('[data-x="new"]', form), modelText = $('[data-model]', form);
     // held: ảnh đã chọn, chờ bấm gửi. sentPics: ảnh của lần gửi gần nhất, giữ lại để bấm Thử lại.
     let held = [], heldUrls = [], sentPics = [], pickNo = 0;
+    // Quét thông báo. fileNotes: mọi thông báo của file vừa chọn. sentNotes: các thông báo của lần gửi gần nhất (để Thử lại).
+    // leftNotes: thông báo mới chưa gửi vì mỗi lần chỉ gửi A.NOTES_MAX cái. noteAgain: lần gửi này là đọc lại thông báo đã xử lý.
+    let fileNotes = [], sentNotes = [], leftNotes = [], noteAgain = false;
     const store = () => A.saveChat(chat);
     const node = i => $(`[data-m="${i}"]`, log);
 
     /* ----- Vẽ từng loại tin ----- */
     const tenorOf = p => { const src = srcById(p.src); if (!src.later) return 0; const list = tenors(src); return list.includes(p.n) ? p.n : list.includes(p.periods) ? p.periods : list[0]; };
+    // Một câu tả lịch trả sau, tính đúng như lúc lập khoản nợ (makeDebt): n kỳ, kỳ đầu vào tháng start, lãi phí rate.
+    function laterText(src, amount, date, n, start, rate) {
+      const due = C.firstDue(src, date).dueDay, items = C.buildItems(src.fees, amount, n, start, rate || 0, { date, dueDay: due }), fee = C.sum(items.map(i => i.fee || 0));
+      const when = due ? fullDate(C.onDay(start, due)) : monthName(start).toLowerCase();
+      return `Trả sau ${n} kỳ, kỳ đầu ${when}: ${fmt(items[0].amount)} đ. ${fee ? `Tổng lãi, phí ${fmt(fee)} đ.` : 'Không lãi, phí.'}`;
+    }
     function laterLine(p) {
-      const src = srcById(p.src), n = tenorOf(p), first = C.firstDue(src, p.date), rate = C.rateOf(src.fees, n);
-      const items = C.buildItems(src.fees, p.amount, n, first.month, rate, { date: p.date, dueDay: first.dueDay }), fee = C.sum(items.map(i => i.fee || 0));
-      const when = first.dueDay ? fullDate(C.onDay(first.month, first.dueDay)) : monthName(first.month).toLowerCase();
-      return `Trả sau ${n} kỳ, kỳ đầu ${when}: ${fmt(items[0].amount)} đ. ${fee ? `Tổng lãi, phí ${fmt(fee)} đ.` : 'Không lãi, phí.'}${p.periods && !p.n && !tenors(src).includes(p.periods) ? ` Nguồn này không có ${p.periods} kỳ.` : ''}`;
+      const src = srcById(p.src), n = tenorOf(p);
+      return laterText(src, p.amount, p.date, n, C.firstDue(src, p.date).month, C.rateOf(src.fees, n)) + (p.periods && !p.n && !tenors(src).includes(p.periods) ? ` Nguồn này không có ${p.periods} kỳ.` : '');
     }
     // Dòng nhỏ dưới mỗi câu trả lời: mô hình nào trả lời, tốn khoảng bao nhiêu. Bấm vào thì xem app đã gửi gì cho AI.
     const meta = m => (m.sent.length ? `<details class="plain ai-sent"><summary>${esc([A.modelLabel(m.model), m.cost ? `khoảng ${fmt(m.cost)} đ` : '', 'đã gửi gì?'].filter(Boolean).join(' · '))}</summary>${m.sent.map(t => `<pre>${esc(t)}</pre>`).join('')}</details>` : '');
@@ -1033,23 +1076,142 @@
         <div class="actions pair"><button type="button" class="btn" data-x="drop">Bỏ</button><button type="button" class="btn primary" data-x="save" ${on.length ? '' : 'disabled'}>${on.length ? `Lưu ${on.length} khoản · ${fmt(C.sum(on.map(x => x.amount)))}&nbsp;đ` : 'Chưa chọn khoản nào'}</button></div>
         <p class="dim small center">So lại số tiền với ảnh trước khi lưu. AI có thể đọc nhầm chữ số.</p></div>`;
     }
-    // Chỉ thử lại được câu cuối cùng. Câu gửi ảnh thì ảnh phải còn trong bộ nhớ (chưa đóng Trợ lý).
-    const canRetry = i => { const u = chat[i - 1]; return Boolean(u) && (!u.pics || sentPics.length === u.pics); };
+    /* Quét thông báo: AI chép giao dịch từ chữ của thông báo, app so số tiền với chữ gốc rồi dò với sổ.
+       Mỗi dòng chọn lại được danh mục, nguồn tiền và số kỳ như thẻ đề xuất; bên dưới là nguyên văn thông báo để bạn đối chiếu. */
+    // Dòng "còn N thông báo chưa đọc" chỉ đúng ở tin cuối cùng. Thẻ cũ hơn thì phần còn lại đã được đọc ở bên dưới rồi.
+    const lastMsg = i => i === chat.length - 1;
+    const moreHTML = (m, i) => (m.left && lastMsg(i) ? `<p class="dim small">Còn ${m.left} thông báo chưa đọc. ${leftNotes.length ? '<button type="button" class="link inline" data-x="notes-more">Đọc tiếp</button>' : 'Bấm Quét thông báo để đọc tiếp.'}</p>` : '');
+    function notesHTML(m, i) {
+      if (m.status === 'saved') return savedHTML(m, ' từ thông báo') + moreHTML(m, i);
+      const rows = m.rows, n = rows.length;
+      if (m.status === 'dropped') return m.swapped ? '<p class="say soft">Thẻ này đã được thay bằng lần quét mới bên dưới.</p>'
+        : `<p class="say soft">Đã bỏ qua ${m.count} thông báo này, chưa ghi gì vào sổ. Lần quét sau sẽ không hỏi lại. <button type="button" class="link inline" data-x="reopen">Mở lại</button></p>${moreHTML(m, i)}`;
+      if (!n) return `<p class="say">Đã đọc ${m.count} thông báo, không thấy giao dịch nào.${m.message ? ' ' + esc(m.message) : ''}</p>${moreHTML(m, i)}`;
+      const on = rows.filter(x => x.on), fresh = rows.filter(x => x.flow === 'out' && !x.match).length, had = rows.filter(x => x.match).length, rest = n - fresh - had;
+      return `<p class="say">Đọc ${m.count} thông báo${m.again ? ' gần nhất' : ' mới'}, có ${n} giao dịch: <b>${fresh} chưa ghi</b>, ${had} đã có trong sổ${rest ? `, ${rest} dòng khác` : ''}.${m.dropped ? ` Bỏ qua ${m.dropped} dòng AI đọc không hợp lệ.` : ''}${m.message ? ' ' + esc(m.message) : ''}${m.left && lastMsg(i) ? ` Còn ${m.left} thông báo chưa đọc.` : ''}</p>
+        <div class="box"><div class="props">${rows.map((x, k) => {
+          const hit = x.match && state.expenses.find(e => e.id === x.match), cat = catById(x.cat), src = srcById(x.src), list = src.later ? tenors(src) : [];
+          const tag = hit ? '<i class="tag had">Đã có trong sổ</i>' : x.flow === 'out' ? '<i class="tag new">Chưa ghi</i>' : `<i class="tag">${FLOW[x.flow]}</i>`;
+          const warn = [x.flags.includes('amount') ? 'Không thấy số tiền này trong thông báo, bạn so lại nhé' : '', x.flags.includes('date') || x.flags.includes('nodate') ? 'Không rõ ngày, tạm ghi hôm nay' : ''].filter(Boolean).join('. ');
+          return `<div class="prop${x.on ? '' : ' off'}">
+            <label class="check"><input type="checkbox" data-k="${k}" data-f="on" ${x.on ? 'checked' : ''} ${x.flow === 'in' ? 'disabled' : ''}><span><b>${esc(x.note || cat.name)}</b><small>${esc(dateName(x.date))} ${tag}</small>${warn ? `<small class="warmtext">${esc(warn)}</small>` : ''}${hit ? `<small>Khớp với: ${esc(hit.note || catById(hit.cat).name)}, ${esc(dm(hit.date))}</small>` : ''}</span>${vnd(x.amount)}</label>
+            <div class="prop-set"><select data-k="${k}" data-f="cat" aria-label="Danh mục">${optionsOf(state.cats, cat.id)}</select><select data-k="${k}" data-f="src" aria-label="Nguồn tiền">${optionsOf(state.srcs, src.id)}</select>${list.length > 1 ? `<select data-k="${k}" data-f="n" aria-label="Số kỳ">${list.map(t => `<option value="${t}" ${t === tenorOf(x) ? 'selected' : ''}>${t} kỳ</option>`).join('')}</select>` : ''}</div>
+            ${src.later ? `<p class="dim small">${esc(laterLine(x))}</p>` : ''}
+            ${x.raw ? `<blockquote class="raw">${esc(x.raw)}</blockquote>` : ''}
+          </div>`;
+        }).join('')}</div>
+        <div class="actions pair"><button type="button" class="btn" data-x="drop">Bỏ</button><button type="button" class="btn primary" data-x="save" ${on.length ? '' : 'disabled'}>${on.length ? `Lưu ${on.length} khoản · ${fmt(C.sum(on.map(x => x.amount)))}&nbsp;đ` : 'Chưa chọn khoản nào'}</button></div>
+        <p class="dim small center">Chữ trong khung xám là nguyên văn thông báo. Chưa ghi gì vào sổ cho tới khi bạn bấm Lưu.</p></div>`;
+    }
+    /* Sửa, xóa khoản đã ghi. AI chỉ đưa điều kiện tìm và những gì cần đổi; app tự tìm trong sổ (ai.js, candidates).
+       Mỗi dòng của thẻ giữ mã của một khoản chi. Lúc thẻ còn mở, phần "trước" luôn đọc từ sổ đang có,
+       nên bạn sửa tay ở Sổ chi thì thẻ cũng đổi theo. Sổ chỉ đổi khi bạn bấm nút Sửa hoặc Xóa của thẻ. */
+    const nameOf = (list, id) => { const x = list.find(v => v.id === id); return x ? x.name : 'đã xóa'; };
+    const needName = v => (v === 'muon' ? 'Muốn' : 'Cần');
+    // Bản chụp một khoản chi để so trước với sau. n: số kỳ trả sau, 0 nếu không phải khoản trả sau.
+    const snap = (e, n) => ({ note: e.note, amount: e.amount, date: e.date, cat: e.cat, src: e.src, need: e.need, n: n || 0 });
+    // Các dòng "trước → sau" giữa hai bản chụp. Chỉ hiện trường nào khác đi.
+    function diffHTML(a, b) {
+      const rows = [
+        ['Nội dung', a.note || '(trống)', b.note || '(trống)', a.note !== b.note],
+        ['Số tiền', `${fmt(a.amount)} đ`, `${fmt(b.amount)} đ`, a.amount !== b.amount],
+        ['Ngày', fullDate(a.date), fullDate(b.date), a.date !== b.date],
+        ['Danh mục', nameOf(state.cats, a.cat), nameOf(state.cats, b.cat), a.cat !== b.cat],
+        ['Nguồn tiền', nameOf(state.srcs, a.src), nameOf(state.srcs, b.src), a.src !== b.src],
+        ['Loại', needName(a.need), needName(b.need), a.need !== b.need],
+        ['Trả sau', a.n ? `${a.n} kỳ` : 'không', b.n ? `${b.n} kỳ` : 'không', a.n !== b.n]
+      ].filter(r => r[3]);
+      return rows.length ? `<ul class="diff">${rows.map(r => `<li aria-label="${esc(`${r[0]}: trước là ${r[1]}, sau là ${r[2]}`)}"><span>${r[0]}</span><div><s>${esc(r[1])}</s><i aria-hidden="true">→</i><b>${esc(r[2])}</b></div></li>`).join('')}</ul>` : '';
+    }
+    const findText = q => [q.from && q.to ? (q.from === q.to ? `ngày ${fullDate(q.from)}` : `từ ${fullDate(q.from)} đến ${fullDate(q.to)}`) : q.from ? `từ ${fullDate(q.from)}` : q.to ? `đến ${fullDate(q.to)}` : '',
+      q.words.length ? `nội dung có chữ: ${q.labels.join(', ')}` : '', q.cat ? `danh mục ${nameOf(state.cats, q.cat)}` : '', q.src ? `nguồn ${nameOf(state.srcs, q.src)}` : '', q.amount ? `số tiền ${fmt(q.amount)} đ` : ''].filter(Boolean).join(' · ');
+    /* Dòng x của thẻ sẽ làm gì với khoản chi của nó, tính theo sổ đang có. ok: làm được. why: lý do không làm được.
+       Với khoản trả sau, số kỳ, kỳ đầu và lãi phí được chọn như form Sửa khoản chi vẫn chọn:
+       cùng nguồn, cùng ngày thì giữ kỳ đầu cũ; cùng nguồn, cùng số kỳ thì giữ lãi phí cũ; còn lại tính theo biểu phí của nguồn. */
+    function changeOf(m, x) {
+      const e = state.expenses.find(v => v.id === x.id);
+      if (!e) return { ok: false, why: 'Khoản này không còn trong sổ.' };
+      const link = linkOf(e);
+      if (m.action === 'delete') { const why = dropExpense(e, true); return { ok: !why, why, e, link }; }
+      const p = A.patch(e, m.set, state), next = Object.assign({ id: e.id }, p.next), src = state.srcs.find(s => s.id === next.src), later = Boolean(src && src.later);
+      let n = 0, start = '', rate = 0, list = [];
+      if (later) {
+        const same = Boolean(link) && next.src === e.src;
+        list = tenors(src, same ? [link.count] : []);
+        n = list.includes(x.n) ? x.n : list.includes(m.set.periods) ? m.set.periods : link && list.includes(link.count) ? link.count : list[0];
+        start = same && next.date === e.date ? link.first : C.firstDue(src, next.date).month;
+        rate = same && n === link.count ? link.rate : C.rateOf(src.fees, n);
+      }
+      // rebuild: khoản nợ trả sau sẽ được lập mới hoặc làm lại theo số kỳ đang chọn. Không có gì khác đi thì không coi là một lần sửa.
+      const rebuild = later && !keepsDebt(link, e, next, n, start, rate), noop = !p.diff.length && (!rebuild || (!link && !m.set.periods && !x.n));
+      // Người dùng xin chia kỳ nhưng nguồn tiền của khoản này không phải loại trả sau: app không tự đoán nguồn, chỉ nói rõ.
+      const noLater = Boolean(!later && m.set.periods);
+      const why = noop ? (noLater ? `Khoản này trả bằng ${nameOf(state.srcs, next.src)}, không phải nguồn trả sau, nên không chia ${m.set.periods} kỳ được. Hãy nói kèm tên nguồn trả sau.` : 'Khoản này đã đúng như vậy rồi, không có gì để sửa.') : putExpense(e, next, n, start, rate, true);
+      return { ok: !why, why, e, link, next, src, later, list, n, start, rate, rebuild, noLater, noPeriods: Boolean(later && m.set.periods && !x.n && !list.includes(m.set.periods)) };
+    }
+    // Phần đầu của một dòng: tên khoản, ngày, danh mục, nguồn tiền và số tiền, giống một dòng ở Sổ chi.
+    const headOf = e => `<b>${esc(e.note || nameOf(state.cats, e.cat))}${e.need === 'muon' ? ' <i class="tag">Muốn</i>' : ''}</b><small>${esc(`${dateName(e.date)} · ${nameOf(state.cats, e.cat)} · ${nameOf(state.srcs, e.src)}`)}</small>`;
+    const FLAG = { amount: 'số tiền mới không hợp lệ (app nhận từ 1.000 đ)', date: 'ngày mới không hợp lệ', cat: 'danh mục mới không có trong danh sách của bạn', src: 'nguồn tiền mới không có trong danh sách của bạn' };
+    function changeHTML(m) {
+      const del = m.action === 'delete', verb = del ? 'xóa' : 'sửa', Verb = del ? 'Xóa' : 'Sửa';
+      if (m.status === 'saved') {
+        const done = m.rows.filter(x => x.done && x.was), canUndo = Boolean(chatUndo) && chatUndo.m === m && JSON.stringify(state) === chatUndo.after;
+        return `<div class="box"><p class="done">${I_OK}<span>Đã ${verb} ${done.length} khoản${del ? ` · ${fmt(C.sum(done.map(x => x.was.amount)))} đ` : ''}</span></p>
+          <div class="changed">${done.map(x => {
+            const e = !del && state.expenses.find(v => v.id === x.id), v = del || !x.now ? x.was : x.now;
+            return `<div>${e ? rowsHTML([e]) : `<div class="item was"><span class="grow"><b>${del ? `<s>${esc(v.note || nameOf(state.cats, v.cat))}</s>` : esc(v.note || nameOf(state.cats, v.cat))}</b><span class="meta">${esc(`${dateName(v.date)} · ${nameOf(state.cats, v.cat)} · ${nameOf(state.srcs, v.src)}`)}${del ? '' : ' · đã bị xóa khỏi sổ sau đó'}</span></span>${del ? `<s>${vnd(v.amount)}</s>` : vnd(v.amount)}</div>`}${!del && x.now ? diffHTML(x.was, x.now) : ''}</div>`;
+          }).join('')}</div>
+          ${m.unsaved ? '<p class="err">Chưa lưu được vào máy. Hãy tải file sao lưu trong Cài đặt.</p>' : ''}
+          ${canUndo ? `<p class="dim small">Lỡ tay? <button type="button" class="link inline" data-x="undo">Hoàn tác</button> ngay bây giờ. Sau khi sổ có thay đổi khác hoặc app được mở lại thì không hoàn tác được nữa.</p>` : del ? '<p class="dim small">Muốn ghi lại thì gõ: ghi lại khoản vừa xóa.</p>' : done.some(x => state.expenses.some(v => v.id === x.id)) ? '<p class="dim small">Bấm vào một khoản để sửa tiếp hoặc xóa.</p>' : ''}</div>`;
+      }
+      const cond = findText(m.find);
+      if (!m.rows.length) return `${m.say ? `<p class="say txt">${esc(m.say)}</p>` : ''}<p class="say">Mình không tìm thấy khoản nào trong sổ khớp với: ${esc(cond)}. Bạn nói thêm ngày, số tiền hoặc tên khoản nhé. Sổ chưa đổi gì.</p>`;
+      if (m.status === 'dropped') return `<p class="say soft">${m.swapped ? 'Yêu cầu này đã được thay bằng yêu cầu mới bên dưới.' : `Đã bỏ yêu cầu ${verb} này, sổ không đổi gì.`} <button type="button" class="link inline" data-x="reopen">Mở lại</button></p>`;
+      const views = m.rows.map(x => changeOf(m, x)), picked = views.filter((v, k) => v.ok && m.rows[k].on), can = views.filter(v => v.ok).length, many = m.rows.length > 1;
+      const flags = m.flags.map(c => FLAG[c]).filter(Boolean);
+      const lead = !can ? (many ? `Có ${m.rows.length + m.more} khoản khớp, nhưng không khoản nào ${verb} được. Lý do ghi ở từng dòng.` : `Khoản này không ${verb} được. Lý do ghi ngay bên dưới.`)
+        : m.loose ? `Mình không thấy khoản nào có chữ “${m.find.labels[0] || ''}”. ${many ? `Đây là ${m.rows.length} khoản khớp phần còn lại (${findText(Object.assign({}, m.find, { words: [], labels: [] }))}). Tích vào khoản bạn muốn ${verb}.` : `Chỉ có khoản này khớp phần còn lại. Tích vào nếu đúng là nó.`}`
+        : many ? `Có ${m.rows.length + m.more} khoản khớp${m.more ? `, mình hiện ${m.rows.length} khoản mới nhất` : ''}. Tích vào khoản bạn muốn ${verb}.`
+          : del ? 'Mình tìm thấy khoản này trong sổ. Bạn xem lại rồi bấm Xóa.' : 'Mình tìm thấy khoản này trong sổ. Bạn xem trước và sau khi sửa rồi bấm Sửa.';
+      return `${m.say ? `<p class="say txt">${esc(m.say)}</p>` : ''}<p class="say">${esc(lead)}${many && can > 1 && picked.length < can ? ' <button type="button" class="link inline" data-x="all">Chọn tất cả</button>' : ''}</p>
+        <div class="box"><p class="dim small">Tìm theo: ${esc(cond)}</p><div class="props">${m.rows.map((x, k) => {
+          const v = views[k], on = v.ok && x.on;
+          if (!v.e) return `<div class="prop off"><label class="check"><input type="checkbox" disabled aria-label="Khoản không còn trong sổ"><span><b>Khoản này không còn trong sổ</b></span></label></div>`;
+          const after = del ? null : snap(v.next, v.later ? v.n : 0);
+          return `<div class="prop${v.ok ? '' : ' off'}">
+            <label class="check"><input type="checkbox" data-k="${k}" data-f="on" ${on ? 'checked' : ''} ${v.ok ? '' : 'disabled'}><span>${headOf(v.e)}${v.why ? `<small class="warmtext">${esc(v.why)}</small>` : ''}</span>${vnd(v.e.amount)}</label>
+            ${on && !del ? diffHTML(snap(v.e, v.link ? v.link.count : 0), after) : ''}
+            ${on && !del && v.rebuild && v.list.length > 1 ? `<div class="prop-set"><select data-k="${k}" data-f="n" aria-label="Số kỳ">${v.list.map(t => `<option value="${t}" ${t === v.n ? 'selected' : ''}>${t} kỳ</option>`).join('')}</select></div>` : ''}
+            ${on && !del && v.rebuild ? `<p class="dim small">${esc(laterText(v.src, v.next.amount, v.next.date, v.n, v.start, v.rate))}${v.noPeriods ? ` Nguồn này không có ${m.set.periods} kỳ.` : ''}${v.link ? ' Các kỳ trả sau của khoản này được tính lại.' : ''}</p>` : ''}
+            ${on && !del && v.link && !v.later ? '<p class="dim small">Các kỳ trả sau của khoản này sẽ bị xóa.</p>' : ''}
+            ${on && !del && v.noLater ? `<p class="warmtext small">${esc(nameOf(state.srcs, v.next.src))} không phải nguồn trả sau, nên app bỏ qua phần ${m.set.periods} kỳ.</p>` : ''}
+            ${on && del && v.link ? '<p class="dim small">Các kỳ trả sau của nó cũng bị xóa.</p>' : ''}
+          </div>`;
+        }).join('')}</div>
+        ${m.more ? `<p class="dim small">Còn ${m.more} khoản khớp nữa không hiện ở đây. Nói rõ thêm ngày hoặc số tiền để thu hẹp.</p>` : ''}
+        ${flags.length ? `<p class="warmtext small">App bỏ qua một phần yêu cầu: ${esc(flags.join('; '))}.</p>` : ''}
+        <div class="actions pair"><button type="button" class="btn" data-x="drop">Bỏ</button><button type="button" class="btn primary${del ? ' warn' : ''}" data-x="apply" ${picked.length ? '' : 'disabled'}>${picked.length ? (del ? `Xóa ${picked.length} khoản · ${fmt(C.sum(picked.map(v => v.e.amount)))}&nbsp;đ` : `Sửa ${picked.length} khoản`) : can ? 'Chưa chọn khoản nào' : `Không có khoản nào ${verb} được`}</button></div>
+        <p class="dim small center">${can ? `Sổ chưa đổi gì cho tới khi bạn bấm ${Verb}.` : 'Sổ không đổi gì.'}</p></div>`;
+    }
+    // Chỉ thử lại được câu cuối cùng. Câu gửi ảnh hay thông báo thì chúng phải còn trong bộ nhớ (chưa đóng Trợ lý).
+    const canRetry = i => { const u = chat[i - 1]; return Boolean(u) && (!u.pics || sentPics.length === u.pics) && (!u.notes || sentNotes.length === u.notes); };
     function msgHTML(m, i) {
-      if (m.role === 'user') return `<div class="msg me" data-m="${i}">${m.pics ? `${I_CAM}<span>Đã gửi ${m.pics} ảnh</span>` : esc(m.text)}</div>`;
+      if (m.role === 'user') return `<div class="msg me" data-m="${i}">${m.pics ? `${I_CAM}<span>Đã gửi ${m.pics} ảnh</span>` : m.notes ? `${I_BELL}<span>Đã đưa ${m.notes} thông báo</span>` : esc(m.text)}</div>`;
       let body;
       if (m.kind === 'expenses') body = propsHTML(m);
       else if (m.kind === 'whatif') body = whatifHTML(m);
       else if (m.kind === 'lookup') body = lookupHTML(m);
       else if (m.kind === 'scan') body = scanHTML(m);
+      else if (m.kind === 'notes') body = notesHTML(m, i);
+      else if (m.kind === 'change') body = changeHTML(m);
       else if (m.kind === 'error') {
         const last = i === chat.length - 1, u = chat[i - 1], again = last && canRetry(i);
-        body = `<p class="say ${m.soft ? 'soft' : 'bad'}">${esc(m.text)}${last && u && u.pics && !again ? ' Muốn gửi lại thì chọn lại ảnh.' : ''}</p>${again ? '<button type="button" class="link" data-x="again">Thử lại</button>' : ''}`;
+        body = `<p class="say ${m.soft ? 'soft' : 'bad'}">${esc(m.text)}${last && u && !again ? (u.pics ? ' Muốn gửi lại thì chọn lại ảnh.' : u.notes ? ' Muốn đọc lại thì bấm Quét thông báo.' : '') : ''}</p>${again ? '<button type="button" class="link" data-x="again">Thử lại</button>' : ''}`;
       } else body = `<p class="say txt">${esc(m.say)}</p>${m.kind === 'answer' ? '<p class="dim small">Con số lấy từ bảng do app tính sẵn. Lời diễn giải là của AI và có thể sai, bạn đối chiếu ở Tổng quan nhé.</p>' : ''}`;
       return `<div class="msg bot" data-m="${i}">${body}${meta(m)}</div>`;
     }
-    const hello = () => `<div class="chat-hello"><span class="ico" aria-hidden="true">${I_STAR}</span><p><b>Chào bạn.</b> Gõ khoản chi, hỏi về sổ, hoặc bấm Đọc ảnh để dò sao kê với sổ.</p>
-      <div class="chips">${['trưa ăn bún 45k, cà phê 30k', 'Tháng này ăn uống hết bao nhiêu?', 'Tuần này cà phê hết bao nhiêu?', 'Mua tai nghe 2 triệu trả góp 6 kỳ thì sao?'].map(t => `<button type="button" data-x="ex">${esc(t)}</button>`).join('')}</div>
+    const hello = () => `<div class="chat-hello"><span class="ico" aria-hidden="true">${I_STAR}</span><p><b>Chào bạn.</b> Gõ khoản chi, hỏi về sổ, nhờ sửa hoặc xóa một khoản đã ghi, bấm Đọc ảnh để dò sao kê, hoặc Quét thông báo để lấy giao dịch ngân hàng.</p>
+      <div class="chips">${['trưa ăn bún 45k, cà phê 30k', 'Tháng này ăn uống hết bao nhiêu?', 'Tuần này cà phê hết bao nhiêu?', 'Sửa khoản cà phê hôm qua thành 35k', 'Mua tai nghe 2 triệu trả góp 6 kỳ thì sao?'].map(t => `<button type="button" data-x="ex">${esc(t)}</button>`).join('')}</div>
       <p class="dim small">Gửi cho AI: câu bạn gõ, tên danh mục, tên nguồn tiền. Câu hỏi thì thêm bảng số tổng của tháng. Từ câu thứ hai, app gửi kèm tóm tắt vài lượt gần nhất để AI hiểu câu hỏi nối tiếp.</p></div>`;
 
     /* ----- Danh sách tin ----- */
@@ -1061,15 +1223,16 @@
       const before = chat.length - 1;
       chat.push(m); store();
       if (!form.isConnected) return;
-      $$('.chat-hello, .ask-new', log).forEach(x => x.remove());
-      if (before >= 0 && chat[before].kind === 'error') redraw(before); // dòng báo lỗi cũ không còn nút Thử lại
+      $$('.chat-hello, .ask-new, .tip', log).forEach(x => x.remove());
+      // Tin cuối cũ không còn là tin cuối: dòng báo lỗi mất nút Thử lại, thẻ thông báo mất nút Đọc tiếp.
+      if (before >= 0 && (chat[before].kind === 'error' || chat[before].kind === 'notes')) redraw(before);
       log.insertAdjacentHTML('beforeend', msgHTML(m, chat.length - 1));
       const el = log.lastElementChild, prev = el.previousElementSibling;
       el.classList.add('new');
       // Câu trả lời dài thì cuộn tới đầu câu hỏi để đọc từ trên xuống. Ngắn thì cuộn xuống cuối.
       if (m.role === 'ai' && prev && el.offsetHeight > log.clientHeight - 60) log.scrollTop = prev.offsetTop - 12; else toEnd();
     }
-    const busy = on => { sendBtn.disabled = on; pickBtn.disabled = on; f.model.disabled = on; newBtn.disabled = on || !chat.length; };
+    const busy = on => { sendBtn.disabled = on; pickBtn.disabled = on; noteBtn.disabled = on; f.model.disabled = on; newBtn.disabled = on || !chat.length; };
     // Chờ AI trả lời tin cuối cùng (tin của người dùng). Xong thì thêm câu trả lời; lỗi hoặc bấm Dừng thì thêm một dòng báo.
     async function run(label, job) {
       if (aiJob) return;
@@ -1095,6 +1258,17 @@
         r.rows.forEach(x => { x.on = x.flow === 'out' && !x.match; });
         return { role: 'ai', kind: 'scan', at: Date.now(), cost: r.cost, model: r.model, sent: r.sent, rows: r.rows, dropped: r.dropped, message: r.message, src: r.src || A.defaultSrc(state).id, status: 'open', ids: [], pics: u.pics };
       });
+      if (u.notes) return run('Đang đọc thông báo…', async signal => {
+        const batch = sentNotes, again = noteAgain, left = leftNotes.length, noteIds = batch.map(x => x.id);
+        const r = await A.notes(batch, state, today(), signal, again ? [] : A.loadNotes().made);
+        // Tích sẵn những khoản chi chưa có trong sổ. Dòng mà số tiền không thấy trong thông báo thì để bạn tự quyết.
+        r.rows.forEach(x => { x.on = x.flow === 'out' && !x.match && !x.flags.includes('amount'); });
+        // Thẻ chưa lưu nào có chung thông báo với lần quét này thì đóng hẳn, kẻo lưu cả hai thành trùng. Thẻ không chung thông báo nào thì giữ nguyên.
+        const now = new Set(noteIds);
+        chat.forEach((old, k) => { if (old.kind === 'notes' && old.status !== 'saved' && !old.swapped && old.rows.length && old.noteIds.some(id => now.has(id))) { old.status = 'dropped'; old.swapped = true; if (form.isConnected) redraw(k); } });
+        if (!r.rows.length) A.markNotes(noteIds); // không có gì để duyệt thì coi như đã xử lý xong
+        return { role: 'ai', kind: 'notes', at: Date.now(), cost: r.cost, model: r.model, sent: r.sent, rows: r.rows, dropped: r.dropped, message: r.message, status: 'open', ids: [], noteIds, count: batch.length, left, swapped: false, again };
+      });
       return run('Đang hỏi AI…', async signal => {
         const r = await A.ask(u.text, state, today(), signal, A.memory(chat.slice(0, -1), state));
         const m = { role: 'ai', kind: r.kind, at: Date.now(), cost: r.cost, model: r.model, sent: r.sent };
@@ -1103,6 +1277,13 @@
           // AI báo đây là bản sửa của đề xuất liền trước: cất đề xuất cũ đi, kẻo lưu cả hai thành trùng.
           const old = chat[at];
           if (r.replace && old && old.kind === 'expenses' && old.status === 'open') { old.status = 'dropped'; old.swapped = true; if (form.isConnected) redraw(at); }
+        } else if (r.kind === 'change') {
+          // App tự tìm khoản cần sửa, xóa ngay trên máy. Đúng một khoản khớp thì tích sẵn; nhiều khoản, hoặc khớp lỏng, thì để bạn tự tích.
+          const found = A.candidates(state, r.find);
+          Object.assign(m, { action: r.action, find: r.find, set: r.set, flags: r.flags, rows: found.rows.map(e => ({ id: e.id, on: found.count === 1 && !found.loose, n: 0, done: false, was: null, now: null })), more: found.more, loose: found.loose, status: 'open', say: r.say, swapped: false });
+          // AI báo đây là bản sửa lại của yêu cầu liền trước còn đang chờ: cất thẻ cũ đi cho khỏi lẫn.
+          const old = chat[at];
+          if (r.replace && old && old.kind === 'change' && old.status === 'open') { old.status = 'dropped'; old.swapped = true; if (form.isConnected) redraw(at); }
         } else if (r.kind === 'whatif') m.whatif = r.whatif;
         else if (r.kind === 'lookup') m.query = r.query;
         else m.say = r.say;
@@ -1134,18 +1315,28 @@
       m.ids = ids; m.status = 'saved'; m.unsaved = !commit('');
       store(); redraw(i);
     }
+    // Ghi một dòng đề xuất thành một khoản chi trong sổ, trả về mã của nó. Nguồn trả sau thì tạo luôn khoản nợ với số kỳ đã chọn.
+    function addExpense(p) {
+      const src = srcById(p.src), e = { id: uid('e'), date: p.date, note: p.note, cat: catById(p.cat).id, src: src.id, amount: p.amount, need: p.need };
+      if (src.later) {
+        const n = tenorOf(p), debt = makeDebt(src, e, uid('d'), n, C.firstDue(src, p.date).month, C.rateOf(src.fees, n));
+        state.debts.push(debt); e.debtId = debt.id;
+      }
+      state.expenses.push(e);
+      return e.id;
+    }
     function saveProps(i) {
       const m = chat[i], list = m.items.filter(p => p.on);
       if (m.status !== 'open' || !list.length) return;
-      saved(i, list.map(p => {
-        const src = srcById(p.src), e = { id: uid('e'), date: p.date, note: p.note, cat: catById(p.cat).id, src: src.id, amount: p.amount, need: p.need };
-        if (src.later) {
-          const n = tenorOf(p), debt = makeDebt(src, e, uid('d'), n, C.firstDue(src, p.date).month, C.rateOf(src.fees, n));
-          state.debts.push(debt); e.debtId = debt.id;
-        }
-        state.expenses.push(e);
-        return e.id;
-      }), list.map(p => p.date));
+      saved(i, list.map(p => addExpense(p)), list.map(p => p.date));
+    }
+    // Lưu thẻ quét thông báo: ghi các dòng đã chọn, rồi nhớ là các thông báo này đã xử lý và các khoản này sinh ra từ thông báo.
+    function saveNotes(i) {
+      const m = chat[i], list = m.rows.filter(x => x.on && x.flow !== 'in');
+      if (m.status !== 'open' || !list.length) return;
+      const made = list.map(x => addExpense(x));
+      A.markNotes(m.noteIds, made);
+      saved(i, made, list.map(x => x.date));
     }
     function saveScan(i) {
       const m = chat[i], list = m.rows.filter(x => x.on && x.flow !== 'in'), pool = cashOf(), src = pool.find(s => s.id === m.src) || pool[0];
@@ -1155,6 +1346,44 @@
         state.expenses.push(e);
         return e.id;
       }), list.map(x => x.date));
+    }
+    /* ----- Sửa, xóa khoản đã ghi: chỉ chạy khi bạn bấm nút Sửa hoặc Xóa của thẻ ----- */
+    // Sổ đổi thì các thẻ khác (tra sổ, thẻ đã ghi) cũng phải vẽ lại, vì chúng đọc thẳng từ sổ.
+    const redrawAll = () => chat.forEach((_, k) => redraw(k));
+    function applyChange(i) {
+      const m = chat[i];
+      if (!m || m.kind !== 'change' || m.status !== 'open') return;
+      const before = JSON.stringify(state);
+      let count = 0, last = '';
+      m.rows.forEach(x => {
+        if (!x.on) return;
+        const v = changeOf(m, x); // tính lại theo sổ ngay lúc bấm, từng dòng một
+        if (!v.ok) return;
+        const was = snap(v.e, v.link ? v.link.count : 0);
+        if (m.action === 'delete') { if (dropExpense(v.e)) return; x.now = null; }
+        else {
+          if (putExpense(v.e, v.next, v.n, v.start, v.rate)) return;
+          x.now = snap(v.next, v.later ? v.n : 0);
+          if (v.next.date > last) last = v.next.date;
+        }
+        x.done = true; x.was = was; count += 1;
+      });
+      if (!count) { redraw(i); return; }
+      if (last) ym = C.monthOf(last);
+      m.status = 'saved'; m.unsaved = !commit('');
+      // Giữ lại sổ trước và sau lần đổi này để hoàn tác. Chỉ hoàn tác được khi sổ vẫn y như lúc vừa đổi xong.
+      chatUndo = { m, before, after: JSON.stringify(state) };
+      store(); redrawAll();
+    }
+    function undoChange(i) {
+      const m = chat[i], u = chatUndo;
+      if (!m || !u || u.m !== m || m.status !== 'saved' || JSON.stringify(state) !== u.after) { if (m) redraw(i); return; }
+      try { state = C.cleanState(JSON.parse(u.before)); } catch (e) { err.textContent = 'Không hoàn tác được: ' + e.message; return; }
+      chatUndo = null;
+      m.rows.forEach(x => { x.done = false; x.was = null; x.now = null; });
+      m.status = 'open'; m.unsaved = false;
+      err.textContent = commit('') ? '' : 'Đã hoàn tác, nhưng chưa lưu được vào máy. Hãy tải file sao lưu trong Cài đặt.';
+      store(); redrawAll();
     }
     // Bấm "Ghi khoản mua này" ở thẻ tính thử: thêm một đề xuất mới bên dưới, không cần hỏi lại AI.
     function take(i, srcId, n) {
@@ -1191,16 +1420,79 @@
       reply();
     }
 
+    /* ----- Quét thông báo ngân hàng -----
+       Web app không đọc được thông báo của iPhone. Một Phím tắt trên iPhone chép thông báo của app ngân hàng vào một file văn bản;
+       ở đây bạn chọn file đó, app tách ra từng thông báo (ai.js, parseNotes) và chỉ gửi những cái chưa xử lý. */
+    // Khung nhắn tạm trong màn chat (hướng dẫn, báo không có gì mới). Nó không nằm trong cuộc trò chuyện và không được lưu.
+    function tip(html) {
+      $$('.chat-hello, .ask-new, .tip', log).forEach(x => x.remove());
+      log.insertAdjacentHTML('beforeend', `<div class="msg bot tip new"><div class="box">${html}</div></div>`);
+      const el = log.lastElementChild;
+      if (el.offsetHeight > log.clientHeight - 24) log.scrollTop = el.offsetTop - 12; else toEnd();
+    }
+    function closeTip() { $$('.tip', log).forEach(x => x.remove()); if (!chat.length) draw(); }
+    const guideLink = '<button type="button" class="link" data-x="notes-guide">Xem hướng dẫn cài Phím tắt</button>';
+    function guide() {
+      tip(`<p><b>Quét thông báo ngân hàng</b></p>
+        <p>App web không tự đọc được thông báo của iPhone. Bạn tạo một Phím tắt để iPhone tự chép thông báo của app ngân hàng vào một file (cần iOS 27 trở lên). Sau đó mỗi lần bấm Quét thông báo, bạn chỉ việc chọn file đó.</p>
+        <p><b>Làm một lần trên iPhone</b></p>
+        <ol class="steps">
+          <li>Trong app ngân hàng, bật thông báo biến động số dư. Trong Cài đặt của iPhone, cho phép app ngân hàng gửi thông báo.</li>
+          <li>Mở app Phím tắt, vào thẻ Tự động hóa, bấm dấu +.</li>
+          <li>Chọn Thông báo. Bấm chữ Ứng dụng rồi chọn app ngân hàng.</li>
+          <li>Chọn Chạy ngay lập tức, tắt Thông báo khi chạy. Bấm Tiếp, chọn Tự động hóa trống mới.</li>
+          <li>Bấm Thêm tác vụ, tìm chữ “tệp văn bản”, chọn tác vụ nối chữ vào tệp văn bản (tên tiếng Anh: Append to Text File).</li>
+          <li>Trong ô chữ của tác vụ, gõ <code>@@</code> và một dấu cách, chèn biến Ngày hiện tại, gõ thêm một dấu cách, rồi chèn biến Thông báo. Bấm vào biến Thông báo vừa chèn, chọn Nội dung. Nếu được, gõ một dấu cách rồi chèn thêm một biến Thông báo nữa và chọn Tiêu đề.</li>
+          <li>Ở ô đường dẫn tệp, gõ <code>thong-bao-ngan-hang.txt</code>. Bấm Xong.</li>
+        </ol>
+        <p class="dim small">Từ giao dịch kế tiếp, file nằm trong app Tệp, mục iCloud Drive, thư mục Shortcuts (Phím tắt). Tên nút trên máy bạn có thể khác đôi chút.</p>
+        <p class="dim small">Mỗi lần quét, chữ của các thông báo mới được gửi tới Anthropic để đọc, gồm số tiền, số dư và tên người chuyển hoặc nhận nếu thông báo có ghi. App chỉ đề xuất, bạn bấm Lưu thì mới ghi vào sổ.</p>
+        <div class="actions pair"><button type="button" class="btn" data-x="tip-no">Đóng</button><button type="button" class="btn primary" data-x="notes-pick">Chọn file thông báo</button></div>`);
+    }
+    // Gửi một đợt thông báo cho AI đọc. again: đọc lại những cái đã xử lý (khi đó không có phần "còn lại").
+    function scanNotes(list, again) {
+      if (aiJob || !list.length) return;
+      sentNotes = list.slice(0, A.NOTES_MAX); leftNotes = again ? [] : list.slice(A.NOTES_MAX); noteAgain = again;
+      push({ role: 'user', text: '', pics: 0, notes: sentNotes.length, at: Date.now() });
+      reply();
+    }
+    // Đã có danh sách thông báo của file: gửi những cái mới, hoặc báo là không có gì mới.
+    function offerNotes() {
+      A.markNotes([], [], true); // đã đọc được file, lần sau bấm nút là mở thẳng chỗ chọn file
+      const all = fileNotes, fresh = A.freshNotes(all, A.loadNotes().seen);
+      if (fresh.length) { scanNotes(fresh, false); return; }
+      tip(`<p>File có ${all.length} thông báo, không có cái nào mới. Giao dịch vừa xong mà chưa thấy thì chờ vài giây cho iCloud cập nhật file rồi quét lại.</p>
+        <div class="actions pair"><button type="button" class="btn" data-x="tip-no">Đóng</button><button type="button" class="btn" data-x="notes-again">Đọc lại ${Math.min(all.length, A.NOTES_MAX)} cái gần nhất</button></div>${guideLink}`);
+    }
+    async function readNotes(file) {
+      if (!file || aiJob) return;
+      err.textContent = '';
+      const big = file.size > A.FILE_MAX;
+      let text = '';
+      try { text = await (big ? file.slice(file.size - A.FILE_MAX) : file).text(); } catch (e) { err.textContent = 'Không đọc được file này. Hãy chọn file văn bản do Phím tắt ghi.'; return; }
+      if (!form.isConnected || aiJob) return;
+      if (big) text = text.slice(text.indexOf('\n') + 1); // file quá dài chỉ đọc phần cuối, bỏ dòng đầu vì có thể bị cắt dở
+      fileNotes = A.parseNotes(text, today());
+      if (!fileNotes.length) { tip(`<p>File này chưa có thông báo nào. Nếu Phím tắt vừa cài xong thì chờ tới giao dịch kế tiếp rồi quét lại.</p><div class="actions"><button type="button" class="btn" data-x="tip-no">Đóng</button></div>${guideLink}`); return; }
+      if (text.includes('@@')) { offerNotes(); return; }
+      // File không có dấu @@ của Phím tắt: có thể bạn chọn nhầm file. Cho xem dòng đầu rồi mới gửi.
+      tip(`<p>File này không có dấu <code>@@</code> mà Phím tắt ghi ở đầu mỗi thông báo, nên app chưa gửi gì đi. App đếm được ${fileNotes.length} dòng, dòng đầu là:</p><blockquote class="raw">${esc(fileNotes[0].text.slice(0, 160))}</blockquote>
+        <p class="dim small">Nếu đúng là file thông báo thì bấm Vẫn đọc. Khi đó mỗi dòng được coi là một thông báo và được gửi tới Anthropic.</p>
+        <div class="actions pair"><button type="button" class="btn" data-x="tip-no">Đóng</button><button type="button" class="btn" data-x="notes-raw">Vẫn đọc</button></div>${guideLink}`);
+    }
+
     /* ----- Cuộc trò chuyện mới: hỏi lại ngay trong màn chat rồi mới xóa ----- */
     function askNew() {
       if (aiJob || !chat.length || $('.ask-new', log)) return;
-      const open = chat.some(m => m.status === 'open' && (m.kind === 'expenses' || m.kind === 'scan'));
-      log.insertAdjacentHTML('beforeend', `<div class="msg bot ask-new new"><div class="box"><p>Bắt đầu cuộc trò chuyện mới? Các tin nhắn ở đây sẽ bị xóa khỏi máy. Sổ chi tiêu không đổi.${open ? ' Đề xuất chưa lưu cũng sẽ mất.' : ''}</p><div class="actions"><button type="button" class="btn" data-x="new-no">Giữ lại</button><button type="button" class="btn primary warn" data-x="new-yes">Bắt đầu mới</button></div></div></div>`);
+      const open = chat.some(m => m.status === 'open' && (m.kind === 'expenses' || ((m.kind === 'scan' || m.kind === 'notes' || m.kind === 'change') && m.rows.length)));
+      // Còn hoàn tác được lần sửa, xóa vừa rồi thì nói trước: sang cuộc trò chuyện mới là hết đường hoàn tác.
+      const undo = Boolean(chatUndo) && JSON.stringify(state) === chatUndo.after;
+      log.insertAdjacentHTML('beforeend', `<div class="msg bot ask-new new"><div class="box"><p>Bắt đầu cuộc trò chuyện mới? Các tin nhắn ở đây sẽ bị xóa khỏi máy. Sổ chi tiêu không đổi.${open ? ' Đề xuất chưa lưu cũng sẽ mất.' : ''}${undo ? ' Lần sửa, xóa vừa rồi sẽ không hoàn tác được nữa.' : ''}</p><div class="actions"><button type="button" class="btn" data-x="new-no">Giữ lại</button><button type="button" class="btn primary warn" data-x="new-yes">Bắt đầu mới</button></div></div></div>`);
       toEnd();
     }
     function startNew() {
       if (aiJob) return;
-      chat.length = 0; A.clearChat(); sentPics = [];
+      chat.length = 0; A.clearChat(); chatUndo = null; sentPics = []; fileNotes = []; sentNotes = []; leftNotes = [];
       draw();
       if (matchMedia('(pointer: fine)').matches) f.q.focus();
     }
@@ -1211,6 +1503,7 @@
     f.q.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && matchMedia('(pointer: fine)').matches) { ev.preventDefault(); send(); } });
     f.q.addEventListener('input', () => { grow(); err.textContent = ''; });
     f.pics.addEventListener('change', () => { const files = [...f.pics.files]; f.pics.value = ''; pick(files); });
+    f.notes.addEventListener('change', () => { const file = f.notes.files[0]; f.notes.value = ''; readNotes(file); });
     // Đổi mô hình: một API key dùng được mọi mô hình, nên chỉ cần ghi lại lựa chọn. Câu sau sẽ dùng mô hình mới.
     const showModel = () => { modelText.textContent = A.modelOf(f.model.value).short; };
     f.model.addEventListener('change', () => {
@@ -1230,9 +1523,29 @@
       else if (x === 'new') askNew();
       else if (x === 'new-no') b.closest('.ask-new').remove();
       else if (x === 'new-yes') startNew();
+      // Quét thông báo: lần đầu thì hiện hướng dẫn cài Phím tắt, các lần sau mở thẳng chỗ chọn file.
+      else if (x === 'notes') { if (!aiJob) { if (A.loadNotes().ready) f.notes.click(); else guide(); } }
+      else if (x === 'notes-pick') f.notes.click();
+      else if (x === 'notes-guide') guide();
+      else if (x === 'notes-raw') offerNotes();
+      else if (x === 'notes-again') scanNotes(fileNotes.slice(-A.NOTES_MAX), true);
+      else if (x === 'notes-more') scanNotes(A.freshNotes(leftNotes, A.loadNotes().seen), false);
+      else if (x === 'tip-no') closeTip();
       else if (!m) return;
-      else if (x === 'save') (m.kind === 'scan' ? saveScan : saveProps)(i);
-      else if (x === 'drop' || x === 'reopen') { if (m.status !== 'saved') { m.status = x === 'drop' ? 'dropped' : 'open'; m.swapped = false; store(); redraw(i); } }
+      else if (x === 'save') (m.kind === 'scan' ? saveScan : m.kind === 'notes' ? saveNotes : saveProps)(i);
+      else if (x === 'apply') applyChange(i);
+      else if (x === 'undo') undoChange(i);
+      else if (x === 'all') {
+        if (m.kind !== 'change' || m.status !== 'open') return;
+        m.rows.forEach(r => { if (changeOf(m, r).ok) r.on = true; });
+        store(); redraw(i);
+      }
+      else if (x === 'drop' || x === 'reopen') {
+        if (m.status === 'saved' || (m.kind === 'notes' && m.swapped)) return; // thẻ thông báo đã bị lần quét sau thay thì không mở lại
+        // Bỏ một thẻ thông báo cũng là xử lý xong các thông báo đó: lần quét sau không hỏi lại.
+        if (x === 'drop' && m.kind === 'notes') A.markNotes(m.noteIds);
+        m.status = x === 'drop' ? 'dropped' : 'open'; m.swapped = false; store(); redraw(i);
+      }
       else if (x === 'take') take(i, b.dataset.src, Number(b.dataset.n));
       else if (x === 'again') again(i);
     });
@@ -1240,7 +1553,7 @@
     log.addEventListener('change', ev => {
       const t = ev.target, field = t.dataset.f, box = t.closest('[data-m]'), i = box ? Number(box.dataset.m) : -1, m = chat[i];
       if (!field || !m || m.status !== 'open') return;
-      const k = Number(t.dataset.k), p = (m.kind === 'scan' ? m.rows : m.items)[k];
+      const k = Number(t.dataset.k), list = m.kind === 'expenses' ? m.items : m.rows, p = list && list[k];
       if (field === 'scansrc') m.src = t.value;
       else if (!p) return;
       else if (field === 'on') p.on = t.checked;
@@ -1273,8 +1586,10 @@
         <li><b>Ghi bằng một câu:</b> câu bạn gõ, tên danh mục, tên nguồn tiền, ngày hôm nay.</li>
         <li><b>Hỏi sổ:</b> thêm bảng số tổng của tháng này: thu nhập, để dành, đã tiêu, tổng theo danh mục, tên và số còn lại của từng khoản nợ, từng quỹ. Không gửi danh sách từng khoản chi.</li>
         <li><b>Hỏi theo điều kiện</b> (ví dụ tuần này cà phê hết bao nhiêu): AI nhận câu hỏi và bảng số tổng như trên, rồi trả về điều kiện lọc. App tự lọc và cộng trên máy.</li>
-        <li><b>Trò chuyện nhiều lượt:</b> từ câu thứ hai, app gửi kèm bản tóm tắt tối đa 8 lượt gần nhất: câu bạn đã gõ và kết quả của nó (khoản đã đề xuất, điều kiện đã tra, tổng tiền tìm được). Nhờ vậy AI hiểu câu hỏi nối tiếp. Cuộc trò chuyện chỉ lưu trên máy này, không nằm trong file sao lưu. Bấm Mới trong màn trò chuyện để xóa.</li>
+        <li><b>Sửa, xóa bằng lời</b> (ví dụ sửa khoản phở hôm qua thành 60k): AI nhận những thứ như khi ghi bằng một câu, rồi trả về điều kiện tìm và những gì cần đổi. App tự tìm khoản đó trong sổ ngay trên máy, không gửi danh sách khoản chi. Sau khi bạn bấm Sửa hoặc Xóa, tên, số tiền, ngày, danh mục và nguồn tiền của khoản vừa đổi nằm trong bản tóm tắt gửi kèm các câu sau.</li>
+        <li><b>Trò chuyện nhiều lượt:</b> từ câu thứ hai, app gửi kèm bản tóm tắt tối đa ${A.MEMORY_TURNS} lượt gần nhất: câu bạn đã gõ và kết quả của nó (khoản đã đề xuất, điều kiện đã tra, tổng tiền tìm được, lời trợ lý đã trả lời). Nhờ vậy AI hiểu câu hỏi nối tiếp. Cuộc trò chuyện chỉ lưu trên máy này, không nằm trong file sao lưu. Bấm Mới trong màn trò chuyện để xóa.</li>
         <li><b>Đọc ảnh:</b> cả tấm ảnh bạn chọn, đã thu nhỏ. Việc so với sổ làm ngay trên máy.</li>
+        <li><b>Quét thông báo:</b> chữ của các thông báo mới trong file bạn chọn, mỗi lần tối đa ${A.NOTES_MAX} cái, gồm số tiền, số dư và tên người chuyển hoặc nhận nếu thông báo có ghi. Việc so với sổ làm ngay trên máy. Chữ của thông báo nằm lại trong cuộc trò chuyện cho tới khi bạn bấm Mới; ngoài ra app chỉ nhớ một dấu ngắn của mỗi thông báo đã xử lý để lần sau không hỏi lại.</li>
         <li><b>Nhận xét tháng:</b> bảng số tổng của tháng, không có tên khoản nợ hay tên quỹ.</li>
         <li>Dữ liệu đi thẳng từ máy này tới api.anthropic.com. Theo tài liệu của Anthropic (xem ngày 22/12/2026), dữ liệu gửi qua API không dùng để huấn luyện nếu bạn không cho phép và được xóa trong 30 ngày, trừ khi vi phạm chính sách sử dụng.</li>
       </ul></details>
@@ -1410,7 +1725,7 @@
     'ai-review': aiReview,
     wipe: () => confirmBox('Xóa tất cả?', 'Mọi khoản chi, khoản nợ và kế hoạch trên máy này sẽ mất, không lấy lại được nếu chưa có file sao lưu.' + (A.loadCfg().key || A.loadChat().length ? ' API key và cuộc trò chuyện với Trợ lý AI cũng bị xóa khỏi máy này.' : ''), 'Xóa tất cả', () => {
       try { [KEY, OLD, BROKEN].forEach(k => localStorage.removeItem(k)); } catch (e) { /* bị chặn */ }
-      A.clearCfg(); A.clearChat(); chat = null;
+      A.clearCfg(); A.clearChat(); A.clearNotes(); chat = null;
       state = C.defaults(); ym = C.monthOf(today()); startNote = ''; render(); toast('Đã xóa');
     })
   };

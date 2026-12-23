@@ -326,7 +326,7 @@ eq('câu hỏi', [A.isQuestion('tháng này ăn uống hết bao nhiêu'), A.isQ
 eq('ghi một câu không gửi số tiền nào của sổ', /\d\.\d{3}/.test(rq.content), false);
 eq('ghi một câu có gửi tên danh mục và câu gõ', /- Ăn uống/.test(rq.content) && /cà phê 30k/.test(rq.content), true);
 eq('ảnh đứng trước chữ', sq.content.map(b => b.type), ['image', 'text']);
-eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required.length, sq.schema.required], [false, 6, ['kind', 'source', 'rows', 'message']]);
+eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required, sq.schema.required], [false, ['kind', 'expenses', 'replace', 'whatif', 'lookup', 'change', 'answer'], ['kind', 'source', 'rows', 'message']]);
 eq('nhận xét tối đa 5 ý', A.cleanReview({ points: Array.from({ length: 9 }, (_, i) => ({ tone: i ? 'x' : 'warn', text: ' ý ' + i })) }).map(p => p.tone + p.text).slice(0, 2).concat(A.cleanReview({ points: Array(9).fill({ tone: 'good', text: 'a' }) }).length), ['warný 0', 'infoý 1', 5]);
 
 /* ----- Màn trò chuyện: chọn mô hình, nhớ câu trước, đọc lại cuộc trò chuyện đã lưu ----- */
@@ -367,9 +367,16 @@ eq('nhớ: kể lại lượt đã xong, bỏ lượt lỗi', mem.split('\n'), [
 ]);
 eq('nhớ: chưa có lượt nào xong thì rỗng', [A.memory([], st), A.memory(th.slice(4, 6), st), A.memory(th.slice(0, 1), st)], ['', '', '']);
 const many = n => Array.from({ length: n }, (_, i) => [{ role: 'user', text: 'câu ' + i, pics: 0, at: i }, { role: 'ai', kind: 'chat', at: i, cost: 0, model: '', sent: [], say: 'đáp ' + i }]).flat();
-eq('nhớ: chỉ kể 8 lượt gần nhất', A.memory(many(12), st).split('\n').filter(l => l.startsWith('Người dùng')).map(l => l.slice(-2).trim()), ['4', '5', '6', '7', '8', '9', '10', '11']);
-const wordy = Array.from({ length: 8 }, (_, i) => [{ role: 'user', text: i + 'x'.repeat(390), pics: 0, at: i }, { role: 'ai', kind: 'chat', at: i, cost: 0, model: '', sent: [], say: 'y'.repeat(500) }]).flat();
-eq('nhớ: dài quá thì bỏ bớt lượt cũ, giữ lượt mới nhất', [A.memory(wordy, st).length <= 3600, A.memory(wordy, st).includes('Người dùng: 7x'), A.memory(wordy, st).includes('Người dùng: 0x')], [true, true, false]);
+eq('nhớ: chỉ kể 20 lượt gần nhất', A.memory(many(25), st).split('\n').filter(l => l.startsWith('Người dùng')).map(l => l.slice(-2).trim()), Array.from({ length: 20 }, (_, i) => String(i + 5)));
+const wordy = Array.from({ length: 20 }, (_, i) => [{ role: 'user', text: i + 'x'.repeat(390), pics: 0, at: i }, { role: 'ai', kind: 'chat', at: i, cost: 0, model: '', sent: [], say: 'y'.repeat(500) }]).flat();
+eq('nhớ: dài quá thì bỏ bớt lượt cũ, giữ lượt mới nhất', [A.memory(wordy, st).length <= 9000, A.memory(wordy, st).includes('Người dùng: 19x'), A.memory(wordy, st).includes('Người dùng: 0x')], [true, true, false]);
+// Lượt gần nhất được chép đầy đủ hơn, để hỏi nối tiếp về một câu trả lời dài. Các lượt cũ vẫn chỉ giữ phần đầu.
+const longTalk = [0, 1].map(i => [{ role: 'user', text: 'hỏi ' + i + ' ' + 'q'.repeat(900), pics: 0, at: i }, { role: 'ai', kind: 'chat', at: i, cost: 0, model: '', sent: [], say: 'đáp ' + i + ' ' + 'a'.repeat(2000) }]).flat();
+const longMem = A.memory(longTalk, st).split('\n');
+eq('nhớ: lượt gần nhất chép đầy đủ hơn lượt cũ', longMem.map(l => l.length), ['Người dùng: '.length + 400, 'Trợ lý: '.length + 500, 'Người dùng: '.length + 906, 'Trợ lý: '.length + 2006]);
+eq('giới hạn đã nới: tin nhắn 6.000 ký tự, câu trả lời 4.000 ký tự', [A.MAX_TEXT, A.SAY_MAX, A.interpret({ kind: 'chat', answer: 'a'.repeat(5000) }, st, T).say.length, A.cleanThread({ v: 1, items: [{ role: 'user', text: 'b'.repeat(7000) }, { role: 'ai', kind: 'chat', say: 'c'.repeat(5000) }] }).map(m => (m.text || m.say).length)], [6000, 4000, 4000, [6000, 4000]]);
+eq('câu trả lời giữ được xuống dòng và gạch đầu dòng', A.interpret({ kind: 'chat', answer: 'Có ba cách:\n- Một\n- Hai\n\n\n\nXong.  ' }, st, T).say, 'Có ba cách:\n- Một\n- Hai\n\nXong.');
+eq('lời dặn cho AI: cho phép trả lời dài hơn và gạch đầu dòng, không còn chữ "tối đa 4 câu"', [/tối đa khoảng 15 câu/.test(A.askRequest('x', st, T, '').system), /bắt đầu bằng "- "/.test(A.askRequest('x', st, T, '').system), /tối đa 4 câu|tối đa 6 câu|Chữ thường/.test(A.askRequest('x', st, T, '').system)], [true, true, false]);
 const rq2 = A.askRequest('còn tuần trước thì sao?', st, T, '', mem);
 eq('yêu cầu kèm cuộc trò chuyện trước, câu mới đứng sau', [/Cuộc trò chuyện trước đó/.test(rq2.content), rq2.content.indexOf('tuần này cà phê') < rq2.content.indexOf('còn tuần trước thì sao?'), /Cuộc trò chuyện trước đó/.test(rq.content)], [true, true, false]);
 
@@ -394,6 +401,132 @@ eq('tiền ước lượng, tên mô hình lạ bị đưa về rỗng', [evil[5
 eq('không đúng khuôn thì coi như chưa có cuộc trò chuyện', [A.cleanThread(null), A.cleanThread({ v: 2, items: [{ role: 'user', text: 'x' }] }), A.cleanThread({ v: 1, items: 'abc' })], [[], [], []]);
 const sixty = A.cleanThread({ v: 1, items: many(40) });
 eq('giữ tối đa 60 tin, bắt đầu bằng một câu hỏi', [sixty.length, sixty[0].role, sixty[0].text, sixty[59].say], [60, 'user', 'câu 10', 'đáp 39']);
+
+/* ---------- Quét thông báo ngân hàng: các hàm không cần mạng ---------- */
+const TN = '2026-12-23', when = s => { const w = A.noteWhen(s); return w.date + ' ' + w.time; };
+eq('ngày giờ đầu thông báo: các kiểu iPhone hay viết', ['23 thg 12, 2026 lúc 15:04', '15:04 23 thg 12, 2026', '2026-12-23T15:04:05+07:00', '23/12/2026 15:04', '15:04 23/12/26', 'Dec 23, 2026 at 3:04 PM', '12/23/2026, 3:04 PM', 'ngày 23 tháng 12 năm 2026 lúc 3:04 CH', '23 Dec 2026, 15:04'].map(when), Array(9).fill('2026-12-23 15:04'));
+eq('ngày giờ: không có, ngày không có thật, chữ "ch" của chữ khác', [when('Techcombank thông báo'), when('31/02/2026 08:00'), when('3:04 chuyển khoản')], [' ', ' 08:00', ' 03:04']);
+const noteFile = '\uFEFFdòng dở bị cắt 99,000\n'
+  + '@@ 22 thg 12, 2026 lúc 08:15 | Techcombank | TK 1903xxx: -45,000 VND luc 08:15 22/12/2026. SD: 5,955,000 VND. ND: Thanh toan Highlands\r\n'
+  + '@@ 22 thg 12, 2026 lúc 12:02 | Techcombank | Ma OTP cua ban la 123456. Khong chia se ma nay\n'
+  + '@@ 23 thg 12, 2026 lúc 09:30 | Techcombank | TK 1903xxx: +10,000,000 VND.\nND: LUONG T12\n'
+  + '@@ 23 thg 12, 2026 lúc 09:30 | Techcombank | TK 1903xxx: +10,000,000 VND.\nND: LUONG T12\n'
+  + '@@   \n'
+  + '@@ 23 thg 12, 2026 lúc 18:40 | Techcombank | Giao dich the tin dung ...1234: -1,250,000 VND tai SHOPEE\n';
+const recs = A.parseNotes(noteFile, TN);
+eq('tách file: bỏ phần dở ở đầu, mục rỗng, mục lặp y hệt', [recs.length, recs.map(r => r.date + ' ' + r.time), recs[2].text], [4, ['2026-12-22 08:15', '2026-12-22 12:02', '2026-12-23 09:30', '2026-12-23 18:40'], '23 thg 12, 2026 lúc 09:30 | Techcombank | TK 1903xxx: +10,000,000 VND. ND: LUONG T12']);
+eq('tách file: dấu vân tay ổn định và khác nhau', [A.parseNotes(noteFile, TN).map(r => r.id), new Set(recs.map(r => r.id)).size, recs.every(r => /^[0-9a-z]+\.[0-9a-z]+$/.test(r.id) && r.id.length <= 16)], [recs.map(r => r.id), 4, true]);
+eq('tách file: các mục dính liền một dòng vẫn tách được', A.parseNotes('@@ 23/12/2026 10:00 x -5,000 VND@@ 23/12/2026 11:00 y -6,000 VND', TN).map(r => [r.date, r.time, r.text]), [['2026-12-23', '10:00', '23/12/2026 10:00 x -5,000 VND'], ['2026-12-23', '11:00', '23/12/2026 11:00 y -6,000 VND']]);
+eq('tách file: không có dấu @@ thì mỗi dòng là một thông báo', A.parseNotes('GD: -5,000VND 14/12/26 15:22 |SD: 100,000VND\n\n   \nTK 1903: -20,000 VND', TN).map(r => [r.date, r.text]), [['2026-12-14', 'GD: -5,000VND 14/12/26 15:22 |SD: 100,000VND'], ['', 'TK 1903: -20,000 VND']]);
+eq('tách file: ngày quá xa hoặc ở tương lai thì không tin', A.parseNotes('@@ 01/01/2020 08:00 | a 5,000\n@@ 30/12/2026 08:00 | b 6,000\n@@ 24/12/2026 00:10 | c 7,000', TN).map(r => r.date), ['', '', '2026-12-24']);
+eq('tách file: rỗng, rác', [A.parseNotes('', TN), A.parseNotes(null, TN), A.parseNotes('@@@@ @@\n@@ ...', TN)], [[], [], []]);
+eq('thông báo mới: bỏ những cái đã xử lý', A.freshNotes(recs, [recs[0].id, 'lạ', recs[2].id]).map(r => r.time), ['12:02', '18:40']);
+const nums = A.numbersIn('TK 1903xxx: -45,000 VND; SD 1.234.567 VND; phi 50.000,00d; tong 1 250 000 d. 23 thg 12, 2026');
+eq('con số trong chữ gốc: bỏ dấu ngăn hàng nghìn, bỏ phần lẻ', [45000, 1234567, 50000, 1250000, 5000000, 2026].map(n => nums.has(n)), [true, true, true, true, false, true]);
+eq('nguồn ngân hàng mặc định: nguồn trừ ngay đầu tiên không phải tiền mặt', [A.bankSrc(st).id, A.bankSrc({ srcs: [{ id: 'a', name: 'Tiền mặt' }, { id: 'b', name: 'Ví trả sau', later: true }] }).id], ['s2', 'a']);
+const cn = A.cleanNotes({ message: ' Có 1 thông báo bị cắt. ', rows: [
+  { ref: 4, date: '2026-12-23', amount: 1250000, note: 'Shopee', category: 'Mua sắm', source: 'Thẻ tín dụng', need: 'muon', flow: 'out' },
+  { ref: 1, date: '2026-12-22', amount: 45000, note: 'Highlands', category: 'Ăn uống', source: '', need: 'muon', flow: 'out' },
+  { ref: 3, date: '2026-11-01', amount: 10000000, note: 'Lương tháng 12', category: 'Khác', source: 'nguồn lạ', need: 'can', flow: 'in' },
+  { ref: 1, date: '2026-12-22', amount: 45000, note: 'cùng một thông báo', category: 'Ăn uống', source: '', need: 'can', flow: 'out' },
+  { ref: 9, date: '2026-12-22', amount: 45000, note: 'thông báo không có', category: 'Ăn uống', source: '', need: 'can', flow: 'out' },
+  { ref: 2, date: '', amount: 99000, note: 'số tiền không có trong chữ gốc', category: 'Khác', source: '', need: 'can', flow: 'weird' }
+] }, recs, st, TN);
+eq('soát thông báo: xếp theo thứ tự thông báo, bỏ dòng trùng và dòng chỉ sai chỗ', [cn.rows.map(r => r.amount), cn.dropped, cn.message], [[45000, 99000, 10000000, 1250000], 2, 'Có 1 thông báo bị cắt.']);
+eq('soát thông báo: số tiền không thấy trong chữ gốc thì gắn cờ', cn.rows.map(r => r.flags), [[], ['amount'], [], []]);
+eq('soát thông báo: ngày lệch xa thì lấy ngày ghi ở đầu thông báo', cn.rows.map(r => r.date), ['2026-12-22', '2026-12-22', '2026-12-23', '2026-12-23']);
+eq('soát thông báo: nguồn rõ thì theo AI, không rõ thì nguồn ngân hàng', [cn.rows.map(r => r.src), cn.rows.map(r => r.cat), cn.rows.map(r => r.flow)], [['s2', 's2', 's2', 's6'], ['c1', 'c8', 'c8', 'c4'], ['out', 'other', 'in', 'out']]);
+eq('soát thông báo: mỗi dòng kèm chữ gốc, sẵn chỗ cho số kỳ', [cn.rows[0].raw, cn.rows[3].periods, cn.rows[3].n, 'ref' in cn.rows[0]], [recs[0].text, 0, 0, false]);
+eq('soát thông báo: thông báo không có ngày thì theo AI, thiếu nữa thì hôm nay kèm cờ', A.cleanNotes({ rows: [{ ref: 1, date: '2026-12-20', amount: 20000, note: 'a', category: 'Khác', source: '', need: 'can', flow: 'out' }, { ref: 2, date: '', amount: 5000, note: 'b', category: 'Khác', source: '', need: 'can', flow: 'out' }] }, [{ id: 'x', text: 'TK 1903: -20,000 VND', date: '', time: '' }, { id: 'y', text: 'tru 5.000d', date: '', time: '' }], st, TN).rows.map(r => [r.date, r.flags]), [['2026-12-20', []], [TN, ['nodate']]]);
+eq('soát thông báo: rác', A.cleanNotes(null, recs, st, TN), { rows: [], dropped: 0, message: '' });
+// Dò với sổ khi quét thông báo: chỉ khớp cùng ngày. Sổ có "cafe với bạn" 45.000 đ ngày 21/12; thông báo 45.000 đ ngày 22/12 là khoản khác.
+const day22 = () => [{ amount: 45000, date: '2026-12-22', flow: 'out', flags: [], match: null }, { amount: 80000, date: '2026-12-21', flow: 'out', flags: [], match: null }, { amount: 30000, date: TN, flow: 'out', flags: ['nodate'], match: null }];
+eq('dò với sổ: đọc ảnh nới 1 ngày, thông báo chỉ nhận cùng ngày, không rõ ngày thì nới 3 ngày', [A.matchLedger(day22(), st.expenses).map(r => r.match), A.matchLedger(day22(), st.expenses, true).map(r => r.match)], [['e3', 'e2', 'e1'], [null, 'e2', 'e1']]);
+const nreq = A.notesRequest(recs, st, TN);
+eq('yêu cầu quét thông báo: đánh số từng cái, kèm ngày nhận, danh mục và nguồn tiền', [nreq.content.split('\n').filter(l => /^#\d+ \| /.test(l)).length, nreq.content.includes('#1 | nhận ngày 2026-12-22 lúc 08:15 | 22 thg 12, 2026 lúc 08:15 | Techcombank | TK 1903xxx: -45,000 VND'), /Danh mục:/.test(nreq.content) && /Nguồn tiền trả sau:/.test(nreq.content), nreq.schema.properties.rows.items.required.includes('ref') && nreq.schema.properties.rows.items.required.includes('source'), nreq.effort], [4, true, true, true, 'low']);
+eq('yêu cầu quét thông báo: không kèm khoản chi nào của sổ', /Cà phê sáng|Đổ xăng|cafe với bạn/.test(nreq.content), false);
+// Cuộc trò chuyện có một lần quét thông báo: lưu rồi đọc lại vẫn đủ, và kể lại được cho AI.
+const noteTalk = [
+  { role: 'user', text: '', pics: 0, notes: 4, at: 1 },
+  { role: 'ai', kind: 'notes', at: 2, cost: 150, model: 'claude-opus-5-6', sent: ['x'], rows: cn.rows.map((r, k) => Object.assign({}, r, { on: k === 0, n: k === 3 ? 3 : 0 })), dropped: 2, message: 'ổn', status: 'open', ids: [], noteIds: recs.map(r => r.id), count: 4, left: 7, swapped: false, again: false },
+  { role: 'user', text: 'cảm ơn', pics: 0, notes: 0, at: 3 },
+  { role: 'ai', kind: 'chat', at: 4, cost: 0, model: '', sent: [], say: 'Không có gì.' }
+];
+const noteKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: noteTalk })));
+eq('lưu rồi đọc lại thẻ quét thông báo: giữ dòng, nguồn, số kỳ, chữ gốc, dấu vân tay', [noteKept[0].notes, noteKept[1].rows.length, noteKept[1].rows[3].src, noteKept[1].rows[3].n, noteKept[1].rows[0].raw, noteKept[1].rows[1].flags, noteKept[1].noteIds, noteKept[1].count, noteKept[1].left, noteKept[1].again], [4, 4, 's6', 3, recs[0].text, ['amount'], recs.map(r => r.id), 4, 7, false]);
+eq('lưu rồi đọc lại thẻ quét thông báo hai lần vẫn vậy', A.cleanThread({ v: 1, items: noteKept }), noteKept);
+eq('nhớ: kể lại lần quét thông báo', A.memory(noteKept, st).split('\n').slice(0, 2), ['Người dùng: [đưa 4 thông báo ngân hàng để ghi vào sổ]', 'Trợ lý: đọc 4 thông báo ngân hàng được 4 giao dịch: 2 khoản chi chưa có trong sổ, 0 khoản đã có. Trạng thái: chưa ghi vào sổ.']);
+eq('một tin của người dùng chỉ là chữ, hoặc ảnh, hoặc thông báo', A.cleanThread({ v: 1, items: [{ role: 'user', text: 'chữ', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'a' }, { role: 'user', text: '', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'b' }, { role: 'user', text: '', notes: 999 }, { role: 'ai', kind: 'chat', say: 'c' }] }).filter(m => m.role === 'user').map(m => [m.text, m.pics, m.notes]), [['chữ', 0, 0], ['', 2, 0], ['', 0, 40]]);
+
+/* ---------- Sửa, xóa khoản đã ghi bằng lời ----------
+   AI chỉ đưa điều kiện tìm và phần cần đổi. App soát lại, tự tìm trong sổ, rồi mới cho xem trước và sau. */
+{
+const sc = C.defaults();
+sc.expenses = [
+  { id: 'x1', date: '2026-12-20', note: 'Cà phê sáng', cat: 'c1', src: 's1', amount: 30000, need: 'muon' },
+  { id: 'x2', date: '2026-12-21', note: 'Phở bò', cat: 'c1', src: 's2', amount: 45000, need: 'can' },
+  { id: 'x3', date: '2026-12-21', note: 'cafe với bạn', cat: 'c1', src: 's2', amount: 45000, need: 'muon' },
+  { id: 'x4', date: '2026-12-21', note: '', cat: 'c2', src: 's1', amount: 15000, need: 'can' },
+  { id: 'x5', date: '2026-11-30', note: 'CF', cat: 'c1', src: 's1', amount: 25000, need: 'muon' }
+];
+const noFind = { from: '', to: '', keywords: [], category: '', source: '', amount: 0 }, noSet = { note: '', amount: 0, date: '', category: '', source: '', need: 'keep', periods: 0 };
+const rawChange = (action, find, set) => ({ action, find: Object.assign({}, noFind, find), set: Object.assign({}, noSet, set) });
+const chg = (action, find, set) => A.cleanChange(rawChange(action, find, set), sc, T);
+const ids = q => A.candidates(sc, q).rows.map(e => e.id);
+const pho = chg('edit', { from: '2026-12-21', to: '2026-12-21', keywords: ['Phở', 'pho'] }, { amount: 60000 });
+eq('sửa: điều kiện tìm và phần cần đổi sau khi soát', [pho.ok, pho.action, pho.find, pho.set, pho.flags], [true, 'edit', { from: '2026-12-21', to: '2026-12-21', cat: '', src: '', amount: 0, words: ['pho'], labels: ['Phở'] }, { note: '', amount: 60000, date: '', cat: '', src: '', need: '', periods: 0 }, []]);
+eq('sửa: tìm ra đúng một khoản', [ids(pho.find), A.candidates(sc, pho.find).count, A.candidates(sc, pho.find).more, A.candidates(sc, pho.find).loose], [['x2'], 1, 0, false]);
+const phoAfter = A.patch(sc.expenses[1], pho.set, sc);
+eq('sửa: chỉ số tiền khác đi, khoản gốc trong sổ chưa bị đụng', [phoAfter.next, phoAfter.diff, sc.expenses[1].amount], [{ date: '2026-12-21', note: 'Phở bò', cat: 'c1', src: 's2', amount: 60000, need: 'can' }, ['amount'], 45000]);
+eq('sửa: đổi cả sáu trường', A.patch(sc.expenses[1], { note: 'Bún', amount: 50000, date: '2026-12-22', cat: 'c2', src: 's1', need: 'muon', periods: 0 }, sc), { next: { date: '2026-12-22', note: 'Bún', cat: 'c2', src: 's1', amount: 50000, need: 'muon' }, diff: ['note', 'amount', 'date', 'cat', 'src', 'need'] });
+eq('sửa: giá trị giống hệt thì không tính là khác; danh mục, nguồn không còn trong sổ thì bỏ qua', [A.patch(sc.expenses[1], { note: 'Phở bò', amount: 45000, date: '2026-12-21', cat: 'c1', src: 's2', need: 'can', periods: 0 }, sc).diff, A.patch(sc.expenses[1], { note: '', amount: 0, date: '', cat: 'c99', src: 's99', need: '', periods: 0 }, sc)], [[], { next: { date: '2026-12-21', note: 'Phở bò', cat: 'c1', src: 's2', amount: 45000, need: 'can' }, diff: [] }]);
+eq('không nói khoản nào thì hỏi lại, kể cả khi xóa', [chg('delete', {}, {}).ok, chg('edit', {}, { amount: 60000 }).ok, /khoản nào/.test(chg('delete', {}, {}).why)], [false, false, true]);
+eq('sửa mà không nói sửa gì thì hỏi lại', [chg('edit', { keywords: ['phở'] }, {}).ok, /sửa gì/.test(chg('edit', { keywords: ['phở'] }, {}).why)], [false, true]);
+eq('số tiền mới thiếu số 0 thì gắn cờ và hỏi lại', [chg('edit', { keywords: ['phở'] }, { amount: 60 }).ok, chg('edit', { keywords: ['phở'] }, { amount: 60 }).flags, /1\.000/.test(chg('edit', { keywords: ['phở'] }, { amount: 60 }).why)], [false, ['amount'], true]);
+const half = chg('edit', { keywords: ['phở'] }, { amount: 60000, category: 'du lịch vũ trụ', source: 'ví lạ', date: '2020-01-01' });
+eq('phần không hợp lệ thì bỏ riêng phần đó, phần đúng vẫn dùng', [half.ok, half.set, half.flags], [true, { note: '', amount: 60000, date: '', cat: '', src: '', need: '', periods: 0 }, ['date', 'cat', 'src']]);
+const full = chg('edit', { from: '2026-12-22', to: '2026-12-01', category: 'ăn uống', source: 'chuyển khoản', amount: 45000 }, { note: '  Phở   gà ', date: '2026-12-20', category: 'đi lại', source: 'spaylater', need: 'muon', periods: 3 });
+eq('tên danh mục, nguồn đổi thành mã; ngày tìm đảo thì đổi lại', [full.find, full.set], [{ from: '2026-12-01', to: '2026-12-22', cat: 'c1', src: 's2', amount: 45000, words: [], labels: [] }, { note: 'Phở gà', amount: 0, date: '2026-12-20', cat: 'c2', src: 's4', need: 'muon', periods: 3 }]);
+eq('xóa thì không mang theo phần cần đổi', [chg('delete', { keywords: ['cf'] }, { amount: 99000, note: 'x' }).action, chg('delete', { keywords: ['cf'] }, { amount: 99000, note: 'x' }).set], ['delete', { note: '', amount: 0, date: '', cat: '', src: '', need: '', periods: 0 }]);
+eq('rác thì không dùng được', [A.cleanChange(null, sc, T).ok, A.cleanChange({ action: 'drop table', find: 'x', set: 7 }, sc, T).ok, A.cleanChange({ action: 'delete', find: { amount: -5, from: '2026-13-45', keywords: 'abc' } }, sc, T).ok], [false, false, false]);
+eq('tìm: từ ngắn phải đứng riêng', ids(chg('delete', { keywords: ['cf'] }, {}).find), ['x5']);
+eq('tìm: theo số tiền đang ghi, mới trước cũ sau', ids(chg('delete', { amount: 45000 }, {}).find), ['x3', 'x2']);
+eq('tìm: khoản không ghi nội dung thì dò theo tên danh mục', ids(chg('delete', { keywords: ['đi lại'] }, {}).find), ['x4']);
+eq('tìm: theo danh mục, nguồn và khoảng ngày', ids(chg('delete', { from: '2026-12-01', to: '2026-12-31', category: 'Ăn uống', source: 'Tiền mặt' }, {}).find), ['x1']);
+eq('tìm: không nói ngày thì dò cả sổ', ids(chg('delete', { keywords: ['cà phê', 'cafe', 'cf'] }, {}).find), ['x3', 'x1', 'x5']);
+const looseFind = A.candidates(sc, chg('delete', { from: '2026-12-20', to: '2026-12-20', keywords: ['trà sữa'] }, {}).find);
+eq('tìm: không khoản nào có chữ đó thì đưa các khoản khớp ngày để tự chọn', [looseFind.rows.map(e => e.id), looseFind.loose], [['x1'], true]);
+eq('tìm: chỉ có chữ mà không khớp thì không đưa bừa cả sổ', [A.candidates(sc, chg('delete', { keywords: ['trà sữa'] }, {}).find).rows, A.candidates(sc, chg('delete', { keywords: ['trà sữa'] }, {}).find).loose], [[], false]);
+const big = C.defaults();
+big.expenses = Array.from({ length: 15 }, (_, i) => ({ id: 'b' + String(i).padStart(2, '0'), date: '2026-12-' + String(i + 1).padStart(2, '0'), note: 'Gửi xe', cat: 'c2', src: 's1', amount: 5000, need: 'can' }));
+const bigFind = A.candidates(big, A.cleanChange(rawChange('delete', { keywords: ['gửi xe'] }, {}), big, T).find);
+eq('tìm: nhiều quá thì chỉ đưa 12 khoản mới nhất và báo còn bao nhiêu', [A.CAND_MAX, bigFind.rows.length, bigFind.rows[0].id, bigFind.count, bigFind.more], [12, 12, 'b14', 15, 3]);
+const asChange = (action, find, set, more) => Object.assign({ kind: 'change', expenses: [], replace: false, whatif: {}, lookup: {}, answer: '', change: rawChange(action, find, set) }, more);
+eq('hiểu yêu cầu sửa', A.interpret(asChange('edit', { keywords: ['phở'] }, { amount: 60000 }, { replace: true }), sc, T), { kind: 'change', action: 'edit', find: { from: '', to: '', cat: '', src: '', amount: 0, words: ['pho'], labels: ['phở'] }, set: { note: '', amount: 60000, date: '', cat: '', src: '', need: '', periods: 0 }, flags: [], say: '', replace: true });
+eq('hiểu yêu cầu xóa', [A.interpret(asChange('delete', { amount: 45000 }, {}), sc, T).action, A.interpret(asChange('delete', { amount: 45000 }, {}), sc, T).replace], ['delete', false]);
+eq('yêu cầu không dùng được thì hỏi lại bằng câu của app, không dùng lời AI', A.interpret(asChange('delete', {}, {}, { answer: 'Đã xóa khoản đó rồi nhé.' }), sc, T), { kind: 'unclear', say: chg('delete', {}, {}).why });
+// Thẻ sửa, xóa trong cuộc trò chuyện: kể lại cho AI và lưu xuống máy.
+const snapOf = (e, more) => Object.assign({ note: e.note, amount: e.amount, date: e.date, cat: e.cat, src: e.src, need: e.need, n: 0 }, more);
+const card = (more) => Object.assign({ role: 'ai', kind: 'change', at: 1, cost: 5, model: 'claude-opus-5-6', sent: ['đã gửi'], action: 'edit', find: pho.find, set: pho.set, flags: [], rows: [{ id: 'x2', on: true, n: 0, done: false, was: null, now: null }], more: 0, loose: false, status: 'open', say: '', swapped: false }, more);
+const openTold = A.recap(card(), sc, true);
+eq('kể lại thẻ đang chờ: có điều kiện và số khoản, không kể tên hay số tiền của khoản tìm được', [/yêu cầu sửa khoản chi đã ghi/.test(openTold), /ngày 2026-12-21/.test(openTold), /số tiền thành 60\.000 đ/.test(openTold), /tìm thấy 1 khoản khớp, đang chờ người dùng xác nhận, sổ chưa đổi/.test(openTold), /Phở bò|45\.000/.test(openTold)], [true, true, true, true, false]);
+const doneCard = card({ status: 'saved', rows: [{ id: 'x2', on: true, n: 0, done: true, was: snapOf(sc.expenses[1]), now: snapOf(sc.expenses[1], { amount: 60000 }) }] });
+eq('kể lại thẻ đã sửa: có trước và sau', [/đã sửa 1 khoản/.test(A.recap(doneCard, sc, true)), A.recap(doneCard, sc, true).includes('[trước: Phở bò 45.000 đ, ngày 2026-12-21, danh mục Ăn uống, nguồn Chuyển khoản; sau: Phở bò 60.000 đ, ngày 2026-12-21, danh mục Ăn uống, nguồn Chuyển khoản]')], [true, true]);
+const gone = card({ action: 'delete', set: chg('delete', { keywords: ['x'] }, {}).set, status: 'saved', rows: [{ id: 'x2', on: true, n: 0, done: true, was: snapOf(sc.expenses[1], { n: 3 }), now: null }, { id: 'x3', on: false, n: 0, done: false, was: null, now: null }] });
+eq('kể lại thẻ đã xóa: chỉ kể khoản đã xóa, kèm số kỳ', [/đã xóa 1 khoản: \[Phở bò 45\.000 đ, ngày 2026-12-21, danh mục Ăn uống, nguồn Chuyển khoản, trả góp 3 kỳ\]/.test(A.recap(gone, sc, true)), /cafe với bạn/.test(A.recap(gone, sc, true))], [true, false]);
+eq('kể lại thẻ đã bỏ và thẻ không tìm thấy gì', [/Người dùng đã bỏ, sổ không đổi/.test(A.recap(card({ status: 'dropped' }), sc, true)), /không tìm thấy khoản nào khớp, sổ không đổi/.test(A.recap(card({ rows: [] }), sc, true))], [true, true]);
+const changeTalk = [{ role: 'user', text: 'sửa khoản phở hôm qua thành 60k', pics: 0, at: 1 }, doneCard, { role: 'user', text: 'xóa khoản phở đó đi', pics: 0, at: 2 }, card({ action: 'delete', loose: true, rows: [{ id: 'x2', on: false, n: 3, done: false, was: null, now: null }], more: 2 })];
+const changeKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: changeTalk })));
+eq('lưu rồi đọc lại thẻ sửa, xóa: giữ điều kiện, phần cần đổi, dòng và bản chụp', [changeKept.length, changeKept[1].status, changeKept[1].find, changeKept[1].set, changeKept[1].rows, changeKept[3].action, changeKept[3].loose, changeKept[3].more, changeKept[3].rows], [4, 'saved', pho.find, pho.set, doneCard.rows, 'delete', true, 2, [{ id: 'x2', on: false, n: 3, done: false, was: null, now: null }]]);
+eq('lưu rồi đọc lại thẻ sửa, xóa hai lần vẫn vậy', A.cleanThread({ v: 1, items: changeKept }), changeKept);
+eq('nhớ: kể lại lần sửa cho câu sau', [A.memory(changeKept, sc).split('\n')[0], /app đã sửa 1 khoản/.test(A.memory(changeKept, sc)), /đang chờ người dùng xác nhận/.test(A.memory(changeKept, sc))], ['Người dùng: sửa khoản phở hôm qua thành 60k', true, true]);
+const oddCards = A.cleanThread({ v: 1, items: [
+  { role: 'user', text: 'a' }, card({ status: 'saved' }),
+  { role: 'user', text: 'b' }, card({ rows: [{ id: 'x2', on: 'yes', n: 999, done: true, was: snapOf(sc.expenses[1]), now: null }, { id: 'x2', on: true }, { id: '' }, null, { id: 'x3', on: true, n: 6 }] }),
+  { role: 'user', text: 'c' }, card({ status: 'saved', rows: [{ id: 'x2', on: true, done: true, was: { note: '<b>', amount: 'nhiều', date: '2026-12-21' }, now: null }] })
+] });
+eq('thẻ lưu sai khuôn: ghi là xong mà không có bản chụp thì coi như đã bỏ; dòng trùng, dòng rác bị loại; thẻ đang mở không giữ bản chụp', [oddCards[1].status, oddCards[3].rows, oddCards[5].status, oddCards[5].rows[0].done], ['dropped', [{ id: 'x2', on: false, n: 0, done: false, was: null, now: null }, { id: 'x3', on: true, n: 6, done: false, was: null, now: null }], 'dropped', false]);
+}
 
 }
 const show = () => {
@@ -477,6 +610,44 @@ show();
     seen = [];
     r = await AI.ask('chào bạn', s2, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
     eq('trò chuyện: lời chào không kéo theo bảng số liệu', [seen.length, r.kind, r.model, /Tin nhắn này không kèm bảng số liệu/.test(seen[0].body.messages[0].content)], [1, 'chat', 'claude-opus-5-6', true]);
+    // Sửa, xóa bằng lời: AI chỉ nhận câu gõ và trả về điều kiện tìm. Không khoản chi nào của sổ được gửi đi.
+    const s4 = C.defaults();
+    s4.expenses = [{ id: 'k1', date: '2026-12-21', note: 'Phở Thìn Lò Đúc', cat: 'c1', src: 's2', amount: 45000, need: 'can' }];
+    const editReply = Object.assign({}, empty, { kind: 'change', change: { action: 'edit', find: { from: '2026-12-21', to: '2026-12-21', keywords: ['phở', 'pho'], category: '', source: '', amount: 0 }, set: { note: '', amount: 60000, date: '', category: '', source: '', need: 'keep', periods: 0 } } });
+    queue = [good(editReply)]; seen = [];
+    r = await AI.ask('sửa khoản phở hôm qua thành 60k', s4, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
+    const told4 = seen.length ? seen[0].body.messages[0].content : '', shape = seen.length ? seen[0].body.output_config.format.schema : { properties: {}, required: [] };
+    eq('sửa bằng lời: gửi một lần, không kèm bảng số liệu, không kèm khoản chi nào của sổ', [seen.length, /Tin nhắn này không kèm bảng số liệu/.test(told4), /Thìn|Lò Đúc|45\.000|45000/.test(told4), /sửa khoản phở hôm qua thành 60k/.test(told4)], [1, true, false, true]);
+    eq('sửa bằng lời: khuôn trả lời có phần change, đóng kín từng tầng', [shape.properties.kind && shape.properties.kind.enum.includes('change'), shape.required.includes('change'), shape.properties.change && shape.properties.change.additionalProperties, shape.properties.change && shape.properties.change.properties.find.additionalProperties, shape.properties.change && shape.properties.change.properties.set.required], [true, true, false, false, ['note', 'amount', 'date', 'category', 'source', 'need', 'periods']]);
+    eq('sửa bằng lời: kết quả là điều kiện tìm và phần cần đổi, app tự tìm ra khoản đó', [r.kind, r.action, r.set && r.set.amount, r.find && AI.candidates(s4, r.find).rows.map(e => e.id), r.replace, r.cost], ['change', 'edit', 60000, ['k1'], false, 364]);
+    queue = [good(Object.assign({}, empty, { kind: 'change', answer: 'Đã xóa.', change: { action: 'delete', find: { from: '', to: '', keywords: [], category: '', source: '', amount: 0 }, set: editReply.change.set } }))]; seen = [];
+    r = await AI.ask('xóa đi', s4, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('xóa bằng lời mà không rõ khoản nào: app hỏi lại, không lặp lời AI, sổ còn nguyên', [r.kind, /khoản nào/.test(r.say || ''), /Đã xóa/.test(r.say || ''), s4.expenses.length], ['unclear', true, false, 1]);
+    // Quét thông báo: gửi chữ của các thông báo, nhận về các dòng, app tự dò với sổ (chỉ khớp cùng ngày).
+    const s3 = Calc.defaults();
+    s3.expenses = [
+      { id: 'tay', date: '2026-12-22', note: 'Highlands tự ghi', cat: 'c1', src: 's2', amount: 45000, need: 'muon' },
+      { id: 'tb-cu', date: '2026-12-23', note: 'Gửi xe (ghi từ thông báo hôm qua)', cat: 'c2', src: 's2', amount: 5000, need: 'can' }
+    ];
+    const three = AI.parseNotes('@@ 22/12/2026 08:15 | TCB | TK 1903: -45,000 VND. ND: Highlands\n@@ 23/12/2026 07:30 | TCB | TK 1903: -5,000 VND. ND: Gui xe\n@@ 23/12/2026 09:00 | TCB | Ma OTP 111222', '2026-12-23');
+    const twoRows = { message: '', rows: [
+      { ref: 1, date: '2026-12-22', amount: 45000, note: 'Highlands', category: 'Ăn uống', source: '', need: 'muon', flow: 'out' },
+      { ref: 2, date: '2026-12-23', amount: 5000, note: 'Gửi xe', category: 'Đi lại', source: '', need: 'can', flow: 'out' }
+    ] };
+    queue = [good(twoRows)]; seen = [];
+    r = await AI.notes(three, s3, '2026-12-23', undefined, ['tb-cu'], cfg).catch(e => ({ code: e.code || String(e) }));
+    const told3 = seen.length ? seen[0].body.messages[0].content : '';
+    eq('quét thông báo: gửi một lần, đủ 3 thông báo, đúng khuôn, không kèm khoản chi của sổ', [seen.length, (told3.match(/^#\d+ \| /gm) || []).length, seen[0] && seen[0].body.output_config.format.type, seen[0] && seen[0].body.output_config.effort, /Highlands tự ghi|ghi từ thông báo hôm qua/.test(told3)], [1, 3, 'json_schema', 'low', false]);
+    eq('quét thông báo: khoản tự ghi cùng ngày thì khớp; khoản đã ghi từ thông báo trước thì không đem ra dò', [r.rows && r.rows.map(x => x.match), r.rows && r.rows.map(x => x.src), r.dropped, r.model, r.sent && r.sent[0] === told3], [['tay', null], ['s2', 's2'], 0, 'claude-opus-5-6', true]);
+    queue = [good(twoRows)]; seen = [];
+    r = await AI.notes(three, s3, '2026-12-23', undefined, [], cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('đọc lại thông báo cũ: dò với cả sổ, kể cả khoản đã ghi từ thông báo', r.rows && r.rows.map(x => x.match), ['tay', 'tb-cu']);
+    queue = [good(twoRows)]; seen = [];
+    r = await AI.notes(Array.from({ length: 55 }, (_, i) => ({ id: 'n' + i, text: 'TK: -' + (i + 1) + ',000 VND', date: '2026-12-23', time: '' })), s3, '2026-12-23', undefined, [], cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('quét thông báo: mỗi lần gửi tối đa 40 cái', [AI.NOTES_MAX, seen.length ? (seen[0].body.messages[0].content.match(/^#\d+ \| /gm) || []).length : -1], [40, 40]);
+    queue = [fail(401, 'invalid x-api-key')]; seen = [];
+    r = await AI.notes(three, s3, '2026-12-23', undefined, [], cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('quét thông báo: sai key thì báo lỗi, không có dòng nào', [r.code, r.rows], ['key', undefined]);
   } catch (e) {
     eq('phần gửi đi chạy hết', String(e), 'không lỗi');
   } finally {
