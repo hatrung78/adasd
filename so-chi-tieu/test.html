@@ -326,8 +326,74 @@ eq('câu hỏi', [A.isQuestion('tháng này ăn uống hết bao nhiêu'), A.isQ
 eq('ghi một câu không gửi số tiền nào của sổ', /\d\.\d{3}/.test(rq.content), false);
 eq('ghi một câu có gửi tên danh mục và câu gõ', /- Ăn uống/.test(rq.content) && /cà phê 30k/.test(rq.content), true);
 eq('ảnh đứng trước chữ', sq.content.map(b => b.type), ['image', 'text']);
-eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required.length, sq.schema.required], [false, 5, ['kind', 'source', 'rows', 'message']]);
+eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required.length, sq.schema.required], [false, 6, ['kind', 'source', 'rows', 'message']]);
 eq('nhận xét tối đa 5 ý', A.cleanReview({ points: Array.from({ length: 9 }, (_, i) => ({ tone: i ? 'x' : 'warn', text: ' ý ' + i })) }).map(p => p.tone + p.text).slice(0, 2).concat(A.cleanReview({ points: Array(9).fill({ tone: 'good', text: 'a' }) }).length), ['warný 0', 'infoý 1', 5]);
+
+/* ----- Màn trò chuyện: chọn mô hình, nhớ câu trước, đọc lại cuộc trò chuyện đã lưu ----- */
+eq('bốn mô hình, mặc định Opus 5.6', [A.MODELS.map(m => m.id), A.DEFAULT_MODEL, A.modelOf('không có').id, A.modelOf('claude-haiku-5-5').short], [['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2'], 'claude-opus-5-6', 'claude-opus-5-6', 'Haiku 5.5']);
+eq('Sonnet và Fable kèm dự phòng', ['claude-sonnet-5-6', 'claude-fable-5-2'].map(id => [A.headers('k', id, false)['anthropic-beta'], A.body({ model: id, system: 's', content: 'c', schema: {} }, false).fallbacks]), [['server-side-fallback-2026-07-01', 'default'], ['server-side-fallback-2026-07-01', 'default']]);
+eq('ước tiền Sonnet, Fable', ['claude-sonnet-5-6', 'claude-fable-5-2'].map(id => A.cost(id, { input_tokens: 1000, output_tokens: 500 })), [182, 728]);
+eq('tên mô hình dưới câu trả lời', [A.modelLabel('claude-opus-5-6'), A.modelLabel('claude-opus-4-8'), A.modelLabel('')], ['Opus 5.6', 'opus-4-8', '']);
+eq('khuôn có loại chat và cờ replace', [rq.schema.properties.kind.enum.includes('chat'), rq.schema.properties.replace.type, rq.schema.required.includes('replace')], [true, 'boolean', true]);
+eq('trò chuyện thường, giữ chỗ xuống dòng', A.interpret({ kind: 'chat', answer: ' Chào bạn.\n\n\n\nMình ghi   khoản chi giúp bạn. ' }, st, T), { kind: 'chat', say: 'Chào bạn.\n\nMình ghi khoản chi giúp bạn.' });
+const oneBun = { note: 'bún', amount: 50000, date: T, category: 'Ăn uống', source: 'Tiền mặt', need: 'can', periods: 0 };
+eq('bản sửa của đề xuất trước', [A.interpret({ kind: 'expenses', replace: true, expenses: [oneBun], answer: '' }, st, T).replace, A.interpret({ kind: 'expenses', expenses: [oneBun], answer: '' }, st, T).replace, A.interpret({ kind: 'expenses', replace: 'true', expenses: [oneBun], answer: '' }, st, T).replace], [true, false, false]);
+
+const th = [
+  { role: 'user', text: 'trưa ăn bún 45k, trà đá 5k', pics: 0, at: 1 },
+  { role: 'ai', kind: 'expenses', at: 2, cost: 300, model: 'claude-opus-5-6', sent: ['x'], items: [
+    { note: 'bún', amount: 45000, date: T, cat: 'c1', src: 's1', need: 'can', periods: 0, n: 0, flags: [], on: true },
+    { note: 'trà đá', amount: 5000, date: T, cat: 'c1', src: 's1', need: 'can', periods: 0, n: 0, flags: [], on: false }
+  ], status: 'saved', ids: ['e9'], dropped: 0, say: '', swapped: false },
+  { role: 'user', text: 'tuần này cà phê hết bao nhiêu?', pics: 0, at: 3 },
+  { role: 'ai', kind: 'lookup', at: 4, cost: 800, model: 'claude-opus-5-6', sent: [], query: q1 },
+  { role: 'user', text: 'câu bị lỗi', pics: 0, at: 5 },
+  { role: 'ai', kind: 'error', at: 6, cost: 0, model: '', sent: [], text: 'Máy chủ bận', soft: false },
+  { role: 'user', text: '', pics: 2, at: 7 },
+  { role: 'ai', kind: 'scan', at: 8, cost: 900, model: 'claude-opus-5-6', sent: [], rows: sc.rows.map(r => Object.assign({}, r, { on: false })), status: 'open', ids: [], src: 's2', message: '', dropped: 1, pics: 2 },
+  { role: 'user', text: 'mua tai nghe 2 triệu trả góp 6 kỳ thì sao?', pics: 0, at: 9 },
+  { role: 'ai', kind: 'whatif', at: 10, cost: 300, model: 'claude-opus-5-6', sent: [], whatif: { note: 'Tai nghe', amount: 2000000, periods: 6, src: 's4' } }
+];
+const mem = A.memory(th, st);
+eq('nhớ: kể lại lượt đã xong, bỏ lượt lỗi', mem.split('\n'), [
+  'Người dùng: trưa ăn bún 45k, trà đá 5k',
+  'Trợ lý: đề xuất ghi 1 khoản: bún 45.000 đ, ngày 2026-12-22, danh mục Ăn uống, nguồn Tiền mặt. Trạng thái: đã ghi vào sổ.',
+  'Người dùng: tuần này cà phê hết bao nhiêu?',
+  'Trợ lý: app đã lọc sổ theo điều kiện: từ 2026-12-01 đến 2026-12-22; nội dung có chữ: Cà phê, cafe, CF. Kết quả: 75.000 đ trong 2 khoản.',
+  'Người dùng: [gửi 2 ảnh để đọc giao dịch]',
+  'Trợ lý: đọc ảnh được 5 dòng giao dịch: 1 dòng chưa có trong sổ, 2 dòng đã có. Trạng thái: chưa ghi vào sổ.',
+  'Người dùng: mua tai nghe 2 triệu trả góp 6 kỳ thì sao?',
+  'Trợ lý: tính thử mua "Tai nghe" giá 2.000.000 đ, 6 kỳ, nguồn SPayLater. App đã hiện lịch trả, chưa ghi gì vào sổ.'
+]);
+eq('nhớ: chưa có lượt nào xong thì rỗng', [A.memory([], st), A.memory(th.slice(4, 6), st), A.memory(th.slice(0, 1), st)], ['', '', '']);
+const many = n => Array.from({ length: n }, (_, i) => [{ role: 'user', text: 'câu ' + i, pics: 0, at: i }, { role: 'ai', kind: 'chat', at: i, cost: 0, model: '', sent: [], say: 'đáp ' + i }]).flat();
+eq('nhớ: chỉ kể 8 lượt gần nhất', A.memory(many(12), st).split('\n').filter(l => l.startsWith('Người dùng')).map(l => l.slice(-2).trim()), ['4', '5', '6', '7', '8', '9', '10', '11']);
+const wordy = Array.from({ length: 8 }, (_, i) => [{ role: 'user', text: i + 'x'.repeat(390), pics: 0, at: i }, { role: 'ai', kind: 'chat', at: i, cost: 0, model: '', sent: [], say: 'y'.repeat(500) }]).flat();
+eq('nhớ: dài quá thì bỏ bớt lượt cũ, giữ lượt mới nhất', [A.memory(wordy, st).length <= 3600, A.memory(wordy, st).includes('Người dùng: 7x'), A.memory(wordy, st).includes('Người dùng: 0x')], [true, true, false]);
+const rq2 = A.askRequest('còn tuần trước thì sao?', st, T, '', mem);
+eq('yêu cầu kèm cuộc trò chuyện trước, câu mới đứng sau', [/Cuộc trò chuyện trước đó/.test(rq2.content), rq2.content.indexOf('tuần này cà phê') < rq2.content.indexOf('còn tuần trước thì sao?'), /Cuộc trò chuyện trước đó/.test(rq.content)], [true, true, false]);
+
+const kept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: th })));
+eq('lưu rồi đọc lại: đủ tin, đúng thứ tự', kept.map(m => (m.role === 'user' ? 'u' : m.kind)), ['u', 'expenses', 'u', 'lookup', 'u', 'error', 'u', 'scan', 'u', 'whatif']);
+eq('lưu rồi đọc lại: giữ đề xuất, trạng thái, điều kiện tra, dòng đọc ảnh', [kept[1].items.length, kept[1].items[1].on, kept[1].status, kept[1].ids, kept[3].query, kept[7].rows.length, kept[7].rows[0].match, kept[9].whatif], [2, false, 'saved', ['e9'], q1, 5, 'e2', { note: 'Tai nghe', amount: 2000000, periods: 6, src: 's4' }]);
+eq('lưu rồi đọc lại hai lần vẫn vậy', A.cleanThread({ v: 1, items: kept }), kept);
+eq('đọc lại rồi vẫn kể lại được như cũ', A.memory(kept, st), mem);
+const dirty = A.cleanThread({ v: 1, items: [
+  { role: 'ai', kind: 'chat', say: 'tin trợ lý đứng đầu' },
+  { role: 'user', text: 'một' },
+  { role: 'user', text: 'hai' },
+  { role: 'ai', kind: 'expenses', items: [{ note: 'số là chữ', amount: '45000', date: T }, { note: 'ngày sai', amount: 45000, date: '2026-02-31' }] },
+  { role: 'ai', kind: 'lạ', say: 'x' },
+  { role: 'user', text: '   ', pics: 0 },
+  { role: 'user', text: 'ba', pics: 99 }
+] });
+eq('cuộc trò chuyện hỏng: bỏ tin lạ, luôn xen kẽ hỏi rồi đáp', dirty.map(m => (m.role === 'user' ? m.text + m.pics : m.kind + (m.soft ? ' nhẹ' : ''))), ['một0', 'error nhẹ', 'hai0', 'error nhẹ', 'ba0', 'error nhẹ']);
+const evil = A.cleanThread({ v: 1, items: [{ role: 'user', text: 'x' }, { role: 'ai', kind: 'whatif', whatif: { note: 'a', amount: '<img src=x onerror=alert(1)>', periods: 6, src: 's4' } }, { role: 'user', text: 'y' }, { role: 'ai', kind: 'lookup', query: { from: '<b>', to: T } }, { role: 'user', text: 'z' }, { role: 'ai', kind: 'chat', say: 'ổn', cost: '<i>', model: 7, sent: 'abc' }] });
+eq('số tiền, ngày lạ trong cuộc trò chuyện đã lưu bị bỏ', evil.map(m => m.kind || 'u'), ['u', 'error', 'u', 'error', 'u', 'chat']);
+eq('tiền ước lượng, tên mô hình lạ bị đưa về rỗng', [evil[5].cost, evil[5].model, evil[5].sent], [0, '7', []]);
+eq('không đúng khuôn thì coi như chưa có cuộc trò chuyện', [A.cleanThread(null), A.cleanThread({ v: 2, items: [{ role: 'user', text: 'x' }] }), A.cleanThread({ v: 1, items: 'abc' })], [[], [], []]);
+const sixty = A.cleanThread({ v: 1, items: many(40) });
+eq('giữ tối đa 60 tin, bắt đầu bằng một câu hỏi', [sixty.length, sixty[0].role, sixty[0].text, sixty[59].say], [60, 'user', 'câu 10', 'đáp 39']);
 
 }
 const show = () => {
@@ -392,6 +458,25 @@ show();
     r = await AI.test(cfg.key, 'claude-opus-5-6', undefined, cfg).catch(e => ({ code: e.code }));
     eq('thử kết nối: gửi câu mẫu, đọc ra đúng 30.000 đ', [seen.length, /cà phê 30k/.test(seen[0].body.messages[0].content), seen[0].body.output_config.format.type, r.ok], [1, true, 'json_schema', true]);
     eq('thử kết nối: không gửi khoản chi nào của sổ', s2.expenses.length === 0 && !/\d\.\d{3}/.test(seen[0].body.messages[0].content), true);
+    // Trò chuyện: câu hỏi nối tiếp gửi kèm tóm tắt lượt trước, dùng mô hình đang chọn; kết quả cho biết mô hình nào đã trả lời.
+    const empty = { expenses: [], replace: false, whatif: { note: '', amount: 0, periods: 0, source: '' }, lookup: { from: '', to: '', category: '', source: '', need: 'all', keywords: [] }, answer: '' };
+    const past = 'Người dùng: tuần này cà phê hết bao nhiêu?\nTrợ lý: app đã lọc sổ theo điều kiện: từ 2026-12-15 đến 2026-12-21; nội dung có chữ: cà phê. Kết quả: 75.000 đ trong 2 khoản.';
+    const sonnet = Object.assign({}, cfg, { model: 'claude-sonnet-5-6' });
+    queue = [res(200, { stop_reason: 'end_turn', model: 'claude-sonnet-5-6', content: [{ type: 'text', text: JSON.stringify(Object.assign({}, empty, { kind: 'lookup', lookup: { from: '2026-12-08', to: '2026-12-14', category: '', source: '', need: 'all', keywords: ['cà phê'] } })) }], usage: { input_tokens: 1000, output_tokens: 500 } })];
+    seen = [];
+    r = await AI.ask('còn tuần trước thì sao?', s2, '2026-12-22', undefined, past, sonnet).catch(e => ({ code: e.code || String(e) }));
+    const told = seen.length ? seen[0].body.messages[0].content : '';
+    eq('trò chuyện: gửi bằng mô hình đang chọn, kèm lượt trước, câu mới đứng sau', [seen.length, seen[0] && seen[0].body.model, seen[0] && seen[0].body.fallbacks, /Cuộc trò chuyện trước đó/.test(told), told.indexOf('tuần này cà phê') > 0 && told.indexOf('tuần này cà phê') < told.indexOf('còn tuần trước thì sao?')], [1, 'claude-sonnet-5-6', 'default', true, true]);
+    eq('trò chuyện: kết quả có điều kiện mới, mô hình đã trả lời và tiền ước lượng', [r.kind, r.query && r.query.from, r.query && r.query.to, r.model, r.cost], ['lookup', '2026-12-08', '2026-12-14', 'claude-sonnet-5-6', 182]);
+    // Câu không giống câu hỏi mà AI cần số liệu: app gửi lại lần hai kèm bảng số tổng.
+    queue = [good(Object.assign({}, empty, { kind: 'need_data' })), good(Object.assign({}, empty, { kind: 'answer', answer: 'Bạn chưa chi khoản nào.' }))];
+    seen = [];
+    r = await AI.ask('tổng ăn uống tháng này', s2, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('trò chuyện: AI cần số liệu thì gửi lần hai kèm bảng', [seen.length, /Tin nhắn này không kèm bảng số liệu/.test(seen[0].body.messages[0].content), seen[1] && /Tin nhắn này không kèm bảng số liệu/.test(seen[1].body.messages[0].content), r.kind, r.say, r.cost, r.sent && r.sent.length], [2, true, false, 'answer', 'Bạn chưa chi khoản nào.', 728, 2]);
+    queue = [good(Object.assign({}, empty, { kind: 'chat', answer: 'Chào bạn. Mình ghi khoản chi và tra sổ giúp bạn.' }))];
+    seen = [];
+    r = await AI.ask('chào bạn', s2, '2026-12-22', undefined, '', cfg).catch(e => ({ code: e.code || String(e) }));
+    eq('trò chuyện: lời chào không kéo theo bảng số liệu', [seen.length, r.kind, r.model, /Tin nhắn này không kèm bảng số liệu/.test(seen[0].body.messages[0].content)], [1, 'chat', 'claude-opus-5-6', true]);
   } catch (e) {
     eq('phần gửi đi chạy hết', String(e), 'không lỗi');
   } finally {

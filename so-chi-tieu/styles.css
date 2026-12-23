@@ -1,10 +1,11 @@
 /* =====================================================================
-   Sổ chi tiêu: giao diện bản 19. Một file cho cả điện thoại và máy tính.
+   Sổ chi tiêu: giao diện bản 22. Một file cho cả điện thoại và máy tính.
     1. Màu và cỡ           6. Nút, ô nhập, ô tích
     2. Khung trang         7. Hộp thoại
     3. Thẻ và trang đầu    8. Lịch, nợ, quỹ
     4. Vòng tròn           9. Chuyển động
     5. Danh sách          10. Màn hình rộng (từ 1100px)
+   11. Trợ lý AI          12. Màn trò chuyện
    Muốn đổi màu chủ đạo: sửa --main và ba màu --hero-*.
    ===================================================================== */
 
@@ -473,8 +474,6 @@ dialog[open]::backdrop { animation: fade .25s; }
 .btn:disabled { opacity: .5; }
 /* Ô nhập key: che chữ như ô mật khẩu, nhưng không phải ô mật khẩu để trình duyệt khỏi hỏi lưu. */
 .secret { -webkit-text-security: disc; }
-.ai textarea { font: inherit; font-size: 16px; line-height: 1.45; min-height: 88px; resize: none; }
-.ai > .link { justify-self: center; }
 .ai-bar { display: flex; align-items: center; gap: 12px; }
 .ai-bar .btn { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 14px; }
 .ai-bar .btn svg { width: 20px; height: 20px; }
@@ -482,10 +481,6 @@ dialog[open]::backdrop { animation: fade .25s; }
 .ai-bar small.bad { color: var(--bad); }
 .ai-bar small.good { color: var(--good); }
 .ai-bar small.warmtext { color: var(--warm-text); }
-.ai-out { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.ai-out:empty { display: none; }
-.ai-q { margin: 0 0 -4px; justify-self: end; max-width: 88%; padding: 8px 14px; border-radius: 16px 16px 4px 16px; background: var(--fill); color: var(--dim); font-size: 15px; overflow-wrap: anywhere; }
-.ai-say { margin: 0; padding: 12px 14px; border-radius: var(--r-s); background: var(--soft); line-height: 1.5; overflow-wrap: anywhere; }
 .ai-wait { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; min-height: 60px; border-radius: var(--r-s); background: var(--fill); color: var(--dim); }
 .ai-wait span { flex: 1; }
 .ai-wait .btn { min-height: 40px; padding: 6px 14px; background: var(--card); }
@@ -498,7 +493,7 @@ dialog[open]::backdrop { animation: fade .25s; }
 .prop .check input { margin-top: 1px; }
 .prop .check b { overflow-wrap: anywhere; }
 .prop-set { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-left: 38px; }
-.prop-set select { min-height: 40px; padding: 7px 10px; font-size: 14.5px; }
+.prop-set select { min-height: 40px; padding: 7px 10px; font-size: 16px; }
 .prop > p { margin: 0 0 0 38px; }
 .prop.off .prop-set, .prop.off > p { display: none; }
 .prop.off .check b, .prop.off .check .num { color: var(--dim); font-weight: 500; }
@@ -533,3 +528,91 @@ dialog[open]::backdrop { animation: fade .25s; }
 .review p { margin: 0; }
 .review .btn { min-height: 42px; margin-top: 12px; padding: 8px 16px; }
 .review .err { margin-top: 8px; }
+
+/* ---------- 12. Màn trò chuyện với Trợ lý ----------
+   Hộp thoại cao cố định. Chỉ phần tin nhắn cuộn; ô gõ luôn nằm dưới cùng, để khi bàn phím điện thoại bật lên thì nó ở ngay trên bàn phím. */
+dialog:has(> form.chat) { height: 94dvh; overflow: hidden; }
+dialog form.chat { height: 100%; gap: 0; padding: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
+.chat .sheet-top { position: static; grid-template-columns: 1fr auto 1fr; margin: 0; }
+.chat .sheet-top > .btn { justify-self: start; }
+.chat-tools { justify-self: end; display: flex; align-items: center; }
+.chat-tools .btn { padding: 8px 10px; text-align: center; }
+.chat-tools .btn:disabled { opacity: .4; }
+.chat-tools .icon-btn { color: var(--main-text); }
+
+.chat-log { position: relative; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 16px 14px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; outline: none; }
+.chat .msg { min-width: 0; }
+.chat .msg.new { animation: rise .28s cubic-bezier(.2, .7, .2, 1) both; }
+/* Tin của bạn: bong bóng màu chủ đạo, nằm bên phải. */
+.chat .me { align-self: flex-end; max-width: 86%; padding: 9px 14px; border-radius: 18px 18px 5px 18px; background: linear-gradient(180deg, var(--main-2), var(--main)); color: var(--main-ink); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat .me svg { width: 18px; height: 18px; margin-right: 6px; vertical-align: -3px; }
+/* Tin của trợ lý: lời nói là bong bóng xám bên trái; thẻ đề xuất, bảng kết quả thì rộng hết khung. */
+.chat .bot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; }
+.chat .bot > * { margin: 0; }
+.chat .say { max-width: 92%; padding: 10px 14px; border-radius: 18px 18px 18px 5px; background: var(--fill); line-height: 1.5; overflow-wrap: anywhere; }
+.chat .say.txt { white-space: pre-line; }
+.chat .say.soft { color: var(--dim); }
+.chat .say.bad { background: var(--bad-soft); color: var(--bad); font-weight: 550; }
+.chat .bot > .dim { padding: 0 4px; }
+.chat .bot > .link { min-height: 36px; padding: 4px 6px; }
+.chat .link.inline { min-height: 0; margin: -6px 0; padding: 6px 4px; text-decoration: underline; }
+.chat .box { justify-self: stretch; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
+.chat .box p { margin: 0; }
+.chat .box .field select { background: var(--fill); }
+.chat .pair { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.chat .pair .btn { min-height: 46px; text-wrap: balance; }
+.chat .done { display: flex; align-items: center; gap: 8px; font-weight: 650; color: var(--good); }
+.chat .done svg { flex: none; width: 22px; height: 22px; padding: 4px; border-radius: 50%; background: var(--good); color: var(--card); stroke-width: 3.4; }
+.chat .ai-total, .chat .what, .chat .ai-sent { justify-self: stretch; }
+.chat .wait .ai-wait { min-height: 52px; border-radius: 18px 18px 18px 5px; }
+/* Dòng nhỏ dưới câu trả lời: mô hình, số tiền ước lượng. Bấm để xem app đã gửi gì. */
+.chat .ai-sent > summary { min-height: 30px; padding: 4px; font-size: 12.5px; font-weight: 500; color: var(--dim); }
+.chat .ai-sent[open] > summary { margin-bottom: 4px; }
+.chat .ask-new .box { border-color: transparent; background: var(--fill); }
+.chat .ask-new .btn:not(.primary) { background: var(--card); }
+
+.chat-hello { display: grid; gap: 12px; justify-items: center; margin: auto 0; padding: 8px 6px 4px; text-align: center; }
+.chat-hello .ico { width: 56px; height: 56px; border-radius: 18px; background: var(--soft); color: var(--main-text); }
+.chat-hello .ico svg { width: 28px; height: 28px; }
+.chat-hello p { margin: 0; max-width: 40ch; }
+.chat-hello .chips { justify-content: center; }
+.chat-hello .chips button { font-size: 14.5px; text-align: left; }
+
+.chat-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.chat-pre:empty { display: none; }
+.chat-pics { display: grid; gap: 8px; padding: 10px 12px; border-radius: 16px; background: var(--fill); }
+.chat-pics p { margin: 0; }
+.chat-pics .btn:not(.primary) { background: var(--card); }
+/* Khung soạn tin: hàng trên là Đọc ảnh và chọn mô hình, hàng dưới là ô gõ và nút gửi. */
+.chat-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 6px; border: 1.5px solid transparent; border-radius: 24px; background: var(--fill); transition: border-color .15s, box-shadow .15s; }
+.chat-box:has(textarea:focus-visible) { border-color: var(--main); box-shadow: 0 0 0 4px var(--soft); }
+.chat-opts { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chat .opt { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 13px; border: 0; border-radius: 999px; background: var(--card); color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.chat .opt svg { width: 18px; height: 18px; }
+.chat .opt:disabled, .chat .opt:has(select:disabled) { opacity: .5; }
+.chat .opt.model { margin-left: auto; padding-right: 15px; color: var(--main-text); }
+.chat .opt.model::after { content: ""; width: 7px; height: 7px; margin-left: 2px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+/* Ô chọn thật nằm trong suốt phủ lên nhãn, để điện thoại vẫn hiện bảng chọn quen thuộc của máy. */
+.chat .opt.model select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
+.chat .opt.model:has(select:focus-visible) { outline: 3px solid var(--main); outline-offset: 2px; }
+.chat-in { display: flex; align-items: flex-end; gap: 6px; }
+.chat-in textarea { flex: 1; min-width: 0; height: 44px; min-height: 44px; max-height: 132px; padding: 10px 4px 10px 10px; border: 0; border-radius: 0; background: none; font: inherit; font-size: 16px; line-height: 1.5; resize: none; }
+.chat-in textarea:focus-visible { box-shadow: none; }
+.chat .send { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: linear-gradient(180deg, var(--main-2), var(--main)); color: var(--main-ink); box-shadow: 0 8px 14px -10px var(--glow); transition: transform .12s, opacity .15s; }
+.chat .send:active { transform: scale(.94); }
+.chat .send:disabled { opacity: .45; }
+.chat .send svg { width: 22px; height: 22px; stroke-width: 2.4; }
+@media (hover: hover) {
+  .chat .opt:hover { filter: brightness(.96); }
+  .chat .send:hover { filter: brightness(1.08); }
+}
+@media (min-width: 700px) {
+  dialog:has(> form.chat) { height: min(94dvh, 820px); }
+}
+@media (min-width: 1100px) {
+  dialog:has(> form.chat) { width: min(100vw - 48px, 680px); height: min(88dvh, 820px); }
+  .chat-log { padding: 20px 20px 14px; }
+  .chat-foot { padding: 10px 16px 16px; }
+  .chat .me { max-width: 78%; }
+  .chat .say { max-width: 84%; }
+}
