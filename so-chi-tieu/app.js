@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const C = Calc;
+  const C = Calc, A = AI;
   const KEY = 'so-chi-tieu', OLD = KEY + ':truoc', BROKEN = KEY + ':hong';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => [...(el || document).querySelectorAll(s)];
@@ -69,7 +69,10 @@
   const titles = { home: 'Tổng quan', list: 'Sổ chi', plan: 'Kế hoạch tháng', debts: 'Nợ và quỹ', settings: 'Cài đặt' };
   let page = 'home', ym = C.monthOf(today());
   const openDebts = new Set();
-  function go(p) { page = p; render(); window.scrollTo(0, 0); view.focus({ preventScroll: true }); }
+  // Hiệu ứng hiện dần chỉ chạy khi đổi trang hoặc đổi tháng, không chạy sau mỗi lần lưu.
+  let enterTimer;
+  function enter() { view.classList.add('enter'); clearTimeout(enterTimer); enterTimer = setTimeout(() => view.classList.remove('enter'), 1300); }
+  function go(p) { page = p; render(); enter(); window.scrollTo(0, 0); view.focus({ preventScroll: true }); }
   function render() {
     const monthly = page === 'home' || page === 'list' || page === 'plan';
     $('#title').textContent = titles[page];
@@ -77,12 +80,16 @@
     $('#month').hidden = !monthly;
     $('#month .now').textContent = monthName(ym);
     $$('[data-go]').forEach(b => b.dataset.go === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+    // Cho styles.css biết đang ở trang nào, để xếp cột trên màn hình rộng.
+    document.body.dataset.page = page; document.body.dataset.tab = page === 'debts' ? moneyTab : '';
     const empty = !state.expenses.length && !state.debts.length && !state.goals.length && !Object.keys(state.months).length;
     view.innerHTML = (empty && page === 'home' ? '<section class="card"><h2>Đã có dữ liệu ở máy khác?</h2><p class="dim small" style="margin:0 0 12px">Dán mã hoặc chọn file sao lưu để chuyển sang máy này.</p><button class="btn primary wide" data-act="receive">Nhận dữ liệu</button></section>' : '') + (startNote ? `<p class="note">${esc(startNote)}</p>` : '') + pages[page]();
     $$('[data-part]', view).forEach(x => { x.indeterminate = true; });
   }
   const bar = (ratio, label, limit) => `<div class="bar ${ratio > 1 ? 'warn' : limit && ratio >= 0.8 ? 'near' : ''}" role="img" aria-label="${esc(label)}"><i style="width:${Math.max(0, Math.min(100, ratio * 100))}%"></i></div>`;
   const prevPlan = () => Object.keys(state.months).filter(k => k < ym).sort().pop();
+  // Chia trang thành các cột: điện thoại xếp chồng lên nhau, màn hình rộng đặt cạnh nhau.
+  const cols = (...parts) => { const list = parts.filter(Boolean); return `<div class="cols c${list.length}">${list.map(p => `<div class="col">${p}</div>`).join('')}</div>`; };
 
   // Biểu tượng theo tên danh mục; danh mục tự đặt thì dùng chữ cái đầu.
   const ICONS = {
@@ -100,7 +107,7 @@
   const icon = c => `<span class="ico" style="${hue(c)}" aria-hidden="true">${ICONS[c.name] ? `<svg viewBox="0 0 24 24"><path d="${ICONS[c.name]}"/></svg>` : esc([...c.name][0] || '?')}</span>`;
   function expenseRow(e, withDate) {
     const cat = state.cats.find(c => c.id === e.cat) || { name: '?' }, src = state.srcs.find(x => x.id === e.src) || { name: '?' };
-    return `<button class="item" data-act="edit-expense" data-id="${e.id}">${icon(cat)}<span class="grow"><b>${esc(e.note || cat.name)}</b><span class="meta">${withDate ? esc(dateName(e.date)) + ' · ' : ''}${esc(cat.name)} · ${esc(src.name)}${e.need === 'muon' ? ' · Muốn' : ''}</span></span>${vnd(e.amount)}</button>`;
+    return `<button class="item" data-act="edit-expense" data-id="${e.id}">${icon(cat)}<span class="grow"><b>${esc(e.note || cat.name)}${e.need === 'muon' ? ' <i class="tag">Muốn</i>' : ''}</b><span class="meta">${withDate ? esc(dateName(e.date)) + ' · ' : ''}${esc(cat.name)} · ${esc(src.name)}</span></span>${vnd(e.amount)}</button>`;
   }
 
   /* ---------- Sổ chi: danh sách, lịch, tìm kiếm ---------- */
@@ -214,13 +221,13 @@
   }
   function goalsView() {
     const add = '<button class="btn wide" data-act="edit-goal">Thêm quỹ</button>';
-    if (!state.goals.length) return `<div class="card empty"><p>Để dành dần cho khoản lớn biết trước: Tết, sửa xe, điện thoại.</p><button class="btn primary" data-act="edit-goal">Tạo quỹ đầu tiên</button></div>`;
+    if (!state.goals.length) return cols(moneySeg() + `<div class="card empty"><p>Để dành dần cho khoản lớn biết trước: Tết, sửa xe, điện thoại.</p><button class="btn primary" data-act="edit-goal">Tạo quỹ đầu tiên</button></div>`);
     const month = C.monthOf(today()), infos = state.goals.map(g => ({ g, x: C.goalInfo(g, month) }));
     const plan = state.months[month], put = C.sum(infos.map(i => i.x.thisMonth));
-    return add + `<section class="card"><p class="dim small" style="margin:0">Đã để dành</p><p class="figure num">${fmt(C.sum(infos.map(i => i.x.saved)))} đ</p><p class="dim small" style="margin:0">Tháng này đã góp ${fmt(put)} đ${plan && plan.saving ? `, kế hoạch tiết kiệm ${fmt(plan.saving)} đ` : ''}</p></section>` +
+    return cols(moneySeg() + add + `<section class="card sum save"><p class="dim small" style="margin:0">Đã để dành</p><p class="figure num">${fmt(C.sum(infos.map(i => i.x.saved)))} đ</p><p class="dim small" style="margin:0">Tháng này đã góp ${fmt(put)} đ${plan && plan.saving ? `, kế hoạch tiết kiệm ${fmt(plan.saving)} đ` : ''}</p></section>`,
       infos.map(({ g, x }) => `<section class="card goal"><div class="head"><h2>${esc(g.name)}</h2><b class="num ${x.left ? '' : 'good'}">${x.left ? Math.floor(x.saved / g.target * 100) + '%' : 'Đủ rồi'}</b></div>
         ${bar(Math.min(1, x.saved / g.target), `${g.name}: ${fmt(x.saved)} trên ${fmt(g.target)} đồng`)}<p class="dim small" style="margin:8px 0 12px">${fmt(x.saved)} / ${fmt(g.target)} đ${x.left && g.deadline ? (x.months ? `<br>Góp ${fmt(x.perMonth)} đ mỗi tháng để kịp ${monthName(g.deadline).toLowerCase()}` : `<br><span class="bad">Đã qua hạn ${monthName(g.deadline).toLowerCase()}</span>`) : ''}</p>
-        <div class="actions"><button class="btn primary" data-act="put-goal" data-id="${g.id}">Góp hoặc rút</button><button class="btn" data-act="edit-goal" data-id="${g.id}">Sửa</button></div></section>`).join('');
+        <div class="actions"><button class="btn primary" data-act="put-goal" data-id="${g.id}">Góp hoặc rút</button><button class="btn" data-act="edit-goal" data-id="${g.id}">Sửa</button></div></section>`).join(''));
   }
   function goalForm(id) {
     const old = state.goals.find(x => x.id === id);
@@ -269,23 +276,30 @@
           sub = `Trả nợ xong để dành được tối đa ${fmt(s.maxSaving)} đ, kế hoạch đang là ${fmt(s.saving)} đ.`;
           act = '<button class="btn" data-go="plan">Sửa kế hoạch</button>';
         } else if (over) label = 'vượt ngân sách';
-        else if (s.isCurrent) sub = s.leftToday < 0 ? `Hôm nay <b class="bad">vượt ${fmt(-s.leftToday)} đ</b> so với mức ${fmt(s.perDay)} đ mỗi ngày` : `Hôm nay còn ${fmt(s.leftToday)} đ. Mức ${fmt(s.perDay)} đ mỗi ngày, còn ${s.daysLeft} ngày`;
+        else if (s.isCurrent) sub = s.leftToday < 0 ? `<span class="pill">Hôm nay <b class="bad">vượt ${fmt(-s.leftToday)} đ</b></span><span>so với mức ${fmt(s.perDay)} đ mỗi ngày</span>` : `<span class="pill">Hôm nay còn <b>${fmt(s.leftToday)} đ</b></span><span>Mức ${fmt(s.perDay)} đ mỗi ngày, còn ${s.daysLeft} ngày</span>`;
         else if (s.daysLeft) sub = `Mức mỗi ngày ${fmt(s.perDay)} đ`;
       }
       // Vòng chia theo tiền đi đâu, giống thanh ở trang Kế hoạch; chỗ giữa là số còn lại.
       const parts = s.hasPlan ? [['k1', 'Trả nợ', s.due], ['k2', 'Tiết kiệm', s.saving], ['k4', 'Đã tiêu', s.spentCash], ['k3', 'Còn lại', Math.max(0, s.left)]] : [];
-      const R = 88, LEN = 2 * Math.PI * R, shown = parts.filter(p => p[2] > 0), whole = C.sum(shown.map(p => p[2])), gap = shown.length > 1 ? 4 : 0;
+      // Mỗi phần là một cung bo tròn hai đầu, giữa các cung có khe hở. Phần quá nhỏ vẫn hiện thành một chấm.
+      const R = 86, W = 18, GAP = 6, MIN = W + GAP + 2, LEN = 2 * Math.PI * R, shown = parts.filter(p => p[2] > 0), whole = C.sum(shown.map(p => p[2]));
+      let lens = shown.map(p => p[2] / whole * LEN);
+      if (shown.length > 1) {
+        const lack = C.sum(lens.map(l => Math.max(0, MIN - l))), room = C.sum(lens.map(l => Math.max(0, l - MIN)));
+        lens = lens.map(l => (l < MIN ? MIN : room ? l - (l - MIN) * lack / room : l));
+      }
       let turn = 0;
-      const arcs = shown.map(([cls, name, v]) => {
-        const len = v / whole * LEN, from = turn;
-        turn += len;
-        return `<circle class="arc ${cls}" cx="110" cy="110" r="${R}" stroke-dasharray="${Math.max(2, len - gap).toFixed(1)} ${LEN.toFixed(1)}" transform="rotate(${((from + gap / 2) / LEN * 360 - 90).toFixed(2)} 110 110)"><title>${name}: ${fmt(v)} đ (${Math.round(v / whole * 100)}%)</title></circle>`;
+      const arcs = shown.map(([cls, name, v], i) => {
+        const one = shown.length === 1, from = turn, dash = one ? LEN : Math.max(0.1, lens[i] - W - GAP);
+        turn += lens[i];
+        return `<circle class="arc ${cls}" cx="110" cy="110" r="${R}" style="--len:${dash.toFixed(1)}" stroke-dasharray="${dash.toFixed(1)} ${LEN.toFixed(1)}" transform="rotate(${(one ? -90 : (from + (W + GAP) / 2) / LEN * 360 - 90).toFixed(2)} 110 110)"><title>${name}: ${fmt(v)} đ (${Math.round(v / whole * 100)}%)</title></circle>`;
       }).join('');
-      const ring = `<svg class="ring ${over ? 'over' : ''}" viewBox="0 0 220 220" role="img" aria-label="${esc(value === null ? label : `${label}: ${fmt(value)} đồng`)}">
-        ${arcs || `<circle cx="110" cy="110" r="${R}"/>`}
-        ${value === null ? `<text x="110" y="115" class="lbl">${esc(label)}</text>` : `<text x="110" y="112" class="val ${fmt(value).length > 9 ? 'xlong' : fmt(value).length > 7 ? 'long' : ''}">${fmt(value)}</text><text x="110" y="138" class="lbl">đ ${esc(label)}</text>`}</svg>`;
-      const hero = `<section class="card hero">${ring}${sub ? `<p class="small dim">${sub}</p>` : ''}${act}
-        ${s.hasPlan ? `<div class="rows legend"><div class="row"><span>Thu nhập</span>${vnd(s.income)}</div>${parts.map(([cls, name, v]) => `<div class="row"><span><i class="dot ${cls}"></i>${name}</span>${cls === 'k3' ? `<b class="${over ? 'bad' : ''}">${vnd(s.left)}</b>` : vnd(v)}</div>`).join('')}</div>${s.spentLater ? `<p class="small dim">Mua trả sau thêm ${fmt(s.spentLater)} đ, đã xếp vào các kỳ trả ở mục Nợ.</p>` : ''}` : ''}</section>`;
+      const ring = `<svg class="ring" viewBox="0 0 220 220" role="img" aria-label="${esc(value === null ? label : `${label}: ${fmt(value)} đồng`)}">
+        <circle cx="110" cy="110" r="${R}"/>${arcs}
+        ${value === null ? `<text x="110" y="115" class="lbl">${esc(label)}</text>` : `<text x="110" y="113" class="val ${fmt(value).length > 9 ? 'xlong' : fmt(value).length > 7 ? 'long' : ''}">${fmt(value)}</text><text x="110" y="138" class="lbl">đ ${esc(label)}</text>`}</svg>`;
+      const tiles = parts.map(([cls, name, v]) => `<div class="leg"><span><i class="dot ${cls}"></i>${name}</span>${cls === 'k3' ? `<b class="${over ? 'bad' : ''}">${vnd(s.left)}</b>` : `<b>${vnd(v)}</b>`}</div>`).join('');
+      const hero = `<section class="card hero${over ? ' over' : ''}">${s.hasPlan ? `<p class="income"><span>Thu nhập</span><b>${vnd(s.income)}</b></p>` : ''}${ring}${sub ? `<p class="sub">${sub}</p>` : ''}${act}
+        ${s.hasPlan ? `<div class="legend">${tiles}</div>${s.spentLater ? `<p class="fine">Mua trả sau thêm ${fmt(s.spentLater)} đ, đã xếp vào các kỳ trả ở mục Nợ.</p>` : ''}` : ''}</section>`;
       const cats = C.byCategory(state, ym).filter(c => c.spent || c.limit).sort((a, b) => b.spent - a.spent);
       const need = C.byNeed(state, ym);
       const last = C.lastMonths(state, ym, 6), max = Math.max(1, ...last.map(m => m.total));
@@ -293,15 +307,21 @@
       const unpaid = C.dueIn(state, ym).filter(d => !d.item.paid);
       const due = ym === C.monthOf(today()) ? C.recursDue(state, today()) : [];
       const vs = ym === C.monthOf(today()) ? C.vsLastMonth(state, today()) : null;
-      return hero +
+      // Nhận xét của AI chỉ hiện khi đã có key và tháng đã có khoản chi.
+      const ai = A.loadCfg(), rev = ai.reviews[ym], points = rev ? A.cleanReview(rev) : [];
+      const busy = reviewBusy === ym, off = reviewBusy ? 'disabled' : '';
+      const review = ai.key && s.spentAll ? `<section class="card review"><div class="review-head"><h2>Nhận xét của AI</h2>${points.length ? `<button class="link" data-act="ai-review" ${off}>${busy ? 'Đang viết…' : 'Viết lại'}</button>` : ''}</div>${points.length
+        ? `<ul>${points.map(p => `<li class="${p.tone}">${esc(p.text)}</li>`).join('')}</ul><p class="dim small">Viết lúc ${esc(new Date(rev.at || 0).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' }))}. Con số do app tính, lời là của AI.</p>`
+        : `<p class="dim small">AI đọc các con số tổng của tháng rồi viết vài dòng. Không gửi từng khoản chi.</p><button class="btn" data-act="ai-review" ${off}>${busy ? 'Đang viết…' : 'Viết nhận xét'}</button>`}${reviewErr && reviewErr.ym === ym ? `<p class="err" role="alert">${esc(reviewErr.text)}</p>` : ''}</section>` : '';
+      return cols(hero +
         due.map(({ recur: x, date }) => `<section class="card ask"><div class="grow"><b>${esc(x.name)}</b><small>${esc(dateName(date))}, ${fmt(x.amount)} đ</small></div><button class="btn" data-act="recur-skip" data-id="${x.id}">Bỏ qua</button><button class="btn primary" data-act="recur-add" data-id="${x.id}">Ghi</button></section>`).join('') +
         (vs ? `<p class="vs">${vs.now === vs.before ? 'Chi bằng cùng kỳ tháng trước' : `Chi <b class="${vs.now > vs.before ? 'bad' : 'good'}">${vs.now > vs.before ? 'nhiều hơn' : 'ít hơn'} ${short(Math.abs(vs.now - vs.before))}</b> so với cùng kỳ tháng trước`}</p>` : '') +
 
-        (unpaid.length ? `<button class="banner" data-go="debts"><span>${unpaid.length} khoản cần trả trong tháng${unpaid[0].date ? `<small>${esc(unpaid[0].debt.name)} ${dueText(unpaid[0].date)}</small>` : ''}</span><b>${vnd(C.sum(unpaid.map(d => d.item.amount)))}</b></button>` : '') +
-        `<section class="card"><h2>Theo danh mục</h2>${cats.length ? cats.map(c => `<button class="cat" data-act="cat" data-id="${c.cat.id}" style="${hue(c.cat)}">${icon(c.cat)}<div class="grow"><div class="head"><span>${esc(c.cat.name)}</span><span class="${c.ratio > 1 ? 'bad' : ''}">${vnd(c.spent)}${c.limit ? `<span class="dim small"> / ${short(c.limit)}</span>` : ''}</span></div>${bar(c.limit ? c.ratio : c.spent / Math.max(1, s.spentAll), c.cat.name, c.limit)}${c.limit && c.ratio >= 0.8 ? `<small class="${c.ratio > 1 ? 'bad' : 'warmtext'}">${c.ratio > 1 ? `Vượt ${fmt(c.spent - c.limit)} đ` : `Còn ${fmt(c.limit - c.spent)} đ`}</small>` : ''}</div></button>`).join('') : '<p class="dim" style="margin:0 0 12px">Chưa có khoản chi nào.</p><button class="btn wide" data-act="add-expense">Ghi khoản đầu tiên</button>'}</section>` +
+        (unpaid.length ? `<button class="banner" data-go="debts"><span>${unpaid.length} khoản cần trả trong tháng${unpaid[0].date ? `<small>${esc(unpaid[0].debt.name)} ${dueText(unpaid[0].date)}</small>` : ''}</span><b>${vnd(C.sum(unpaid.map(d => d.item.amount)))}</b></button>` : ''),
+        `<section class="card"><h2>Theo danh mục</h2>${cats.length ? cats.map(c => `<button class="cat" data-act="cat" data-id="${c.cat.id}" style="${hue(c.cat)}">${icon(c.cat)}<div class="grow"><div class="head"><span>${esc(c.cat.name)}</span><span class="${c.ratio > 1 ? 'bad' : ''}">${vnd(c.spent)}${c.limit ? `<span class="dim small"> / ${short(c.limit)}</span>` : ''}</span></div>${bar(c.limit ? c.ratio : c.spent / Math.max(1, s.spentAll), c.cat.name, c.limit)}${c.limit && c.ratio >= 0.8 ? `<small class="${c.ratio > 1 ? 'bad' : 'warmtext'}">${c.ratio > 1 ? `Vượt ${fmt(c.spent - c.limit)} đ` : `Còn ${fmt(c.limit - c.spent)} đ`}</small>` : ''}</div></button>`).join('') : '<p class="dim" style="margin:0 0 12px">Chưa có khoản chi nào.</p><button class="btn wide" data-act="add-expense">Ghi khoản đầu tiên</button>'}</section>` + review,
         (recent.length ? `<section class="card"><h2>Mới ghi</h2>${recent.map(e => expenseRow(e, true)).join('')}<button class="link" data-go="list">Xem cả tháng</button></section>` : '') +
         (need.can + need.muon ? `<section class="card"><h2>Cần và muốn</h2><div class="split" role="img" aria-label="Cần ${fmt(need.can)} đồng, muốn ${fmt(need.muon)} đồng"><i style="flex:${need.can}"></i><i style="flex:${need.muon}"></i></div><div class="head"><span><i class="dot"></i>Cần ${vnd(need.can)}</span><span><i class="dot alt"></i>Muốn ${vnd(need.muon)}</span></div></section>` : '') +
-        (last.some(m => m.total) ? `<section class="card"><h2>6 tháng gần đây</h2><div class="chart">${last.map(m => `<div class="${m.month === ym ? 'now' : ''}"><span class="num">${m.total ? short(m.total) : ''}</span><i style="height:${Math.round(m.total / max * 90)}px"></i><span>T${Number(m.month.slice(5))}</span></div>`).join('')}</div></section>` : '');
+        (last.some(m => m.total) ? `<section class="card"><h2>6 tháng gần đây</h2><div class="chart">${last.map(m => `<div class="${m.month === ym ? 'now' : ''}"><span class="num">${m.total ? short(m.total) : ''}</span><i style="height:${Math.round(m.total / max * 90)}px"></i><span>T${Number(m.month.slice(5))}</span></div>`).join('')}</div></section>` : ''));
     },
 
     list() {
@@ -309,10 +329,10 @@
       if (!all.length && !state.expenses.length) return `<div class="card empty"><p>${monthName(ym)} chưa ghi khoản nào.</p><button class="btn primary" data-act="add-expense">Ghi khoản chi</button></div>`;
       const used = state.cats.filter(c => all.some(e => e.cat === c.id));
       if (lst.cat && !used.some(c => c.id === lst.cat)) lst.cat = '';
-      return `<div class="seg" role="group" aria-label="Kiểu xem">${[['list', 'Danh sách'], ['cal', 'Lịch']].map(([v, t]) => `<button data-act="list-view" data-v="${v}" aria-pressed="${lst.view === v}">${t}</button>`).join('')}</div>` +
+      return cols(`<div class="seg" role="group" aria-label="Kiểu xem">${[['list', 'Danh sách'], ['cal', 'Lịch']].map(([v, t]) => `<button data-act="list-view" data-v="${v}" aria-pressed="${lst.view === v}">${t}</button>`).join('')}</div>` +
         (lst.view === 'cal' ? calendar() : `<input type="search" id="q" placeholder="Tìm nội dung, ví dụ cà phê" aria-label="Tìm khoản chi" autocomplete="off" value="${esc(lst.q)}">
-        <div class="filters" role="group" aria-label="Lọc danh mục"><button data-act="list-cat" data-id="" aria-pressed="${!lst.cat}">Tất cả</button>${used.map(c => `<button data-act="list-cat" data-id="${c.id}" aria-pressed="${lst.cat === c.id}">${esc(c.name)}</button>`).join('')}</div>`) +
-        `<div id="results" class="stacked">${listResults()}</div>`;
+        <div class="filters" role="group" aria-label="Lọc danh mục"><button data-act="list-cat" data-id="" aria-pressed="${!lst.cat}">Tất cả</button>${used.map(c => `<button data-act="list-cat" data-id="${c.id}" aria-pressed="${lst.cat === c.id}">${esc(c.name)}</button>`).join('')}</div>`),
+        `<div id="results" class="stacked">${listResults()}</div>`);
     },
 
     plan() {
@@ -320,21 +340,21 @@
       const due = C.dueIn(state, ym);
       if (!plan) return `<div class="card empty"><p>${monthName(ym)} chưa có kế hoạch.</p><div class="actions">${from ? `<button class="btn primary" data-act="copy-plan">Dùng như ${monthName(from).toLowerCase()}</button>` : ''}<button class="btn" data-act="edit-plan">Nhập mới</button></div></div>`;
       const free = Math.max(0, s.budget);
-      return `<section class="card"><p class="dim small" style="margin:0">Thu nhập</p><p class="figure num">${fmt(s.income)} đ</p>
+      return cols(`<section class="card"><p class="dim small" style="margin:0">Thu nhập</p><p class="figure num">${fmt(s.income)} đ</p>
           <div class="stack" role="img" aria-label="Trả nợ ${fmt(s.due)} đồng, tiết kiệm ${fmt(s.saving)} đồng, chi tiêu ${fmt(free)} đồng"><i class="k1" style="flex:${s.due}"></i><i class="k2" style="flex:${s.saving}"></i><i class="k3" style="flex:${free}"></i></div>
           <div class="rows"><div class="row"><span><i class="dot k1"></i>Trả nợ</span>${vnd(s.due)}</div><div class="row"><span><i class="dot k2"></i>Tiết kiệm</span>${vnd(s.saving)}</div><div class="row"><span><i class="dot k3"></i>Để chi tiêu</span><b class="${s.budget < 0 ? 'bad' : ''}">${vnd(s.budget)}</b></div></div>
           ${s.shortage ? `<p class="note">Thiếu <b>${fmt(s.shortage)} đ</b>. Muốn đủ, để dành tối đa <b>${fmt(s.maxSaving)} đ</b> tháng này.</p>` : ''}
-          <button class="btn primary wide" data-act="edit-plan">Sửa thu nhập và tiết kiệm</button></section>
-        <section class="card"><h2>Các khoản thu</h2><div class="rows">${plan.incomes.map(i => `<div class="row"><span>${esc(i.name)}</span>${vnd(i.amount)}</div>`).join('') || '<p class="dim" style="margin:0">Chưa có.</p>'}</div></section>
-        <section class="card"><h2>Phải trả trong tháng</h2><div class="rows">${due.map(d => `<div class="row"><span>${esc(d.debt.name)}${d.item.paid ? ' <span class="good small">đã trả</span>' : d.date ? ` <span class="dim small">${dueText(d.date)}</span>` : ''}</span>${vnd(d.item.amount)}</div>`).join('') || '<p class="dim" style="margin:0">Không có khoản nợ nào đến hạn.</p>'}</div><button class="link" data-go="debts">Xem khoản nợ</button></section>`;
+          <button class="btn primary wide" data-act="edit-plan">Sửa thu nhập và tiết kiệm</button></section>`,
+        `<section class="card"><h2>Các khoản thu</h2><div class="rows">${plan.incomes.map(i => `<div class="row"><span>${esc(i.name)}</span>${vnd(i.amount)}</div>`).join('') || '<p class="dim" style="margin:0">Chưa có.</p>'}</div></section>`,
+        `<section class="card"><h2>Phải trả trong tháng</h2><div class="rows">${due.map(d => `<div class="row"><span>${esc(d.debt.name)}${d.item.paid ? ' <span class="good small">đã trả</span>' : d.date ? ` <span class="dim small">${dueText(d.date)}</span>` : ''}</span>${vnd(d.item.amount)}</div>`).join('') || '<p class="dim" style="margin:0">Không có khoản nợ nào đến hạn.</p>'}</div><button class="link" data-go="debts">Xem khoản nợ</button></section>`);
     },
 
     debts() {
-      if (moneyTab === 'goals') return moneySeg() + goalsView();
+      if (moneyTab === 'goals') return goalsView();
       const period = C.monthOf(today());
       const add = '<button class="btn wide" data-act="edit-debt">Thêm khoản nợ</button>';
       const active = state.debts.filter(d => !d.doneAt);
-      if (!active.length && moneyTab === 'debts') return moneySeg() + add + `<div class="card empty"><p>Không còn khoản nợ nào. Mua bằng nguồn trả sau sẽ tự thêm vào đây.</p></div>`;
+      if (!active.length && moneyTab === 'debts') return cols(moneySeg() + add + `<div class="card empty"><p>Không còn khoản nợ nào. Mua bằng nguồn trả sau sẽ tự thêm vào đây.</p></div>`);
       const totals = active.map(d => C.debtTotals(d));
       const all = C.sum(totals.map(t => t.total)), paid = C.sum(totals.map(t => t.paid));
       const check = (d, i, n, withName) => `<label class="check ${i.paid ? 'done' : ''}"><input type="checkbox" data-act="paid" data-id="${d.id}" data-n="${n}" ${i.paid ? 'checked' : ''}><span>${withName ? `<b>${esc(d.name)}</b><small>${C.isOverdue(d, i, today()) ? `<span class="bad">${d.dueDay ? dueText(C.dueDate(d, i)) : `Quá hạn, ${monthName(i.month).toLowerCase()}`}</span>` : d.dueDay ? dueText(C.dueDate(d, i)) : monthName(i.month)}</small>` : d.dueDay ? `${dm(C.dueDate(d, i))}/${i.month.slice(0, 4)}` : monthName(i.month)}${!withName && i.paid && i.paidAt ? `<small>Trả ${stampDay(i.paidAt)}</small>` : ''}</span>${vnd(i.amount)}</label>`;
@@ -352,9 +372,9 @@
         const when = d => { const x = new Date(d.doneAt), day = C.toISO(x); return `${day === today() ? 'hôm nay' : dm(day)} ${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`; };
         const rest = d => { const h = C.hoursLeft(d, Date.now()); return h > 1 ? `còn sửa được ${h} giờ` : 'còn sửa được chưa tới 1 giờ'; };
         const list = paidDebts();
-        return moneySeg() + (list.length ? `<p class="dim small" style="margin:0 4px">Bấm nhầm thì bỏ tích kỳ đó, khoản nợ sẽ về lại Khoản nợ. Sau 1 ngày khoản tự chuyển vào Lịch sử và không sửa được nữa.</p>` : '<div class="card empty"><p>Chưa có khoản nào vừa trả xong. Trả hết mọi kỳ thì khoản nợ chuyển vào đây 1 ngày.</p></div>') +
+        return cols(moneySeg() + (list.length ? `<p class="dim small" style="margin:0 4px">Bấm nhầm thì bỏ tích kỳ đó, khoản nợ sẽ về lại Khoản nợ. Sau 1 ngày khoản tự chuyển vào Lịch sử và không sửa được nữa.</p>` : '<div class="card empty"><p>Chưa có khoản nào vừa trả xong. Trả hết mọi kỳ thì khoản nợ chuyển vào đây 1 ngày.</p></div>'),
           list.map(d => `<details class="card debt" data-debt="${d.id}" ${openDebts.has(d.id) ? 'open' : ''}><summary><span class="grow"><b>${esc(d.name)}</b><small>Trả xong ${when(d)}, ${rest(d)}</small></span><span class="num good">${fmt(C.debtTotals(d).total)} đ</span></summary>
-          <div style="margin-top:6px">${d.items.map((i, n) => check(d, i, n)).join('')}</div><button class="link" data-act="edit-debt" data-id="${d.id}">Sửa hoặc xóa</button></details>`).join('') + historyView();
+          <div style="margin-top:6px">${d.items.map((i, n) => check(d, i, n)).join('')}</div><button class="link" data-act="edit-debt" data-id="${d.id}">Sửa hoặc xóa</button></details>`).join('') + historyView());
       }
       const dueNow = [];
       manual.forEach(d => d.items.forEach((i, n) => { if (!i.paid && (i.month <= period || C.isOverdue(d, i, today()))) dueNow.push({ d, i, n }); }));
@@ -369,8 +389,8 @@
           ${bar(t.total ? t.paid / t.total : 0, 'Đã trả')}${t.fee ? `<p class="dim small" style="margin:8px 0 0">Gồm lãi, phí ${fmt(t.fee)} đ${d.rate ? ` (${C.formatRate(d.rate)}% mỗi tháng)` : ''}</p>` : ''}<div style="margin-top:6px">${d.items.map((i, n) => check(d, i, n)).join('')}</div>
           <button class="link" data-act="edit-debt" data-id="${d.id}">Sửa khoản nợ</button></details>`;
       };
-      return moneySeg() + add + `<section class="card"><p class="dim small" style="margin:0">Còn phải trả</p><p class="figure num">${fmt(all - paid)} đ</p>${bar(all ? paid / all : 0, 'Đã trả')}<p class="dim small" style="margin:8px 0 0">Đã trả ${fmt(paid)} / ${fmt(all)} đ</p></section>` +
-        (dueNow.length || billsNow.length ? `<section class="card"><h2>Cần trả đến hết tháng này</h2>${billsNow.map(b => billRow(b, true)).join('')}${dueNow.map(x => check(x.d, x.i, x.n, true)).join('')}${late.length ? `<button class="link" data-act="pay-late">Đã trả hết khoản quá hạn (${late.length})</button>` : ''}</section>` : '') +
+      return cols(moneySeg() + add + `<section class="card sum owe"><p class="dim small" style="margin:0">Còn phải trả</p><p class="figure num">${fmt(all - paid)} đ</p>${bar(all ? paid / all : 0, 'Đã trả')}<p class="dim small" style="margin:8px 0 0">Đã trả ${fmt(paid)} / ${fmt(all)} đ</p></section>` +
+        (dueNow.length || billsNow.length ? `<section class="card"><h2>Cần trả đến hết tháng này</h2>${billsNow.map(b => billRow(b, true)).join('')}${dueNow.map(x => check(x.d, x.i, x.n, true)).join('')}${late.length ? `<button class="link" data-act="pay-late">Đã trả hết khoản quá hạn (${late.length})</button>` : ''}</section>` : ''),
         [...new Set(bills.map(b => b.src))].map(src => {
           const list = bills.filter(b => b.src === src), next = list.find(b => !b.paid);
           const total = C.sum(list.map(b => b.total)), left = C.sum(list.map(b => b.left)), fee = C.sum(list.flatMap(b => b.refs).map(i => i.fee || 0));
@@ -378,20 +398,20 @@
           return `<details class="card debt" data-debt="${id}" ${openDebts.has(id) ? 'open' : ''}><summary><span class="grow"><b>${esc(list[0].name)}</b> <small>${next ? `Hóa đơn tới ${billName(next)}: ${fmt(next.left)} đ` : 'Đã trả xong'}</small></span><span class="num ${left ? '' : 'good'}">${left ? fmt(left) + ' đ' : 'Xong'}</span></summary>
           ${bar(total ? (total - left) / total : 0, 'Đã trả')}${fee ? `<p class="dim small" style="margin:8px 0 0">Gồm lãi, phí ${fmt(fee)} đ</p>` : ''}<div style="margin-top:6px">${list.map(b => billRow(b)).join('')}</div>
           <details class="plain" data-debt="${id}-x" ${openDebts.has(id + '-x') ? 'open' : ''}><summary>Từng khoản mua (${one.length})</summary>${byLeft(one).map(d => { const x = state.expenses.find(e => e.debtId === d.id); return `<button class="item" data-act="edit-debt" data-id="${d.id}"><span class="grow"><b>${esc(x.note || (state.cats.find(c => c.id === x.cat) || { name: '' }).name)}</b><span class="meta">Mua ${dm(x.date)}, ${d.items.length} kỳ, còn ${fmt(C.debtTotals(d).left)} đ</span></span>${vnd(x.amount)}</button>`; }).join('')}</details></details>`;
-        }).join('') +
-        byLeft(manual).map(card).join('');
+        }).join(''),
+        byLeft(manual).map(card).join(''));
     },
 
     settings() {
       const chev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
-      return `<section class="card"><h2>Chuyển sang máy khác</h2><p class="dim small" style="margin:0 0 12px">Dữ liệu chỉ nằm trên máy này. Để dùng trên iPhone: gửi ở máy cũ, rồi nhận ở máy mới.</p>
+      return cols(`<section class="card"><h2>Chuyển sang máy khác</h2><p class="dim small" style="margin:0 0 12px">Dữ liệu chỉ nằm trên máy này. Để dùng trên iPhone: gửi ở máy cũ, rồi nhận ở máy mới.</p>
         <div class="actions"><button class="btn primary" data-act="send">Gửi dữ liệu</button><button class="btn" data-act="receive">Nhận dữ liệu</button></div></section>
-      <section class="card"><h2>Danh mục và hạn mức mỗi tháng</h2><div>${state.cats.map(c => `<button class="item" data-act="edit-cat" data-id="${c.id}">${icon(c)}<span class="grow"><b>${esc(c.name)}</b></span><span class="dim">${c.limit ? vnd(c.limit) : 'Không giới hạn'}</span>${chev}</button>`).join('')}</div><button class="link" data-act="edit-cat">Thêm danh mục</button></section>
-      <section class="card"><h2>Khoản cố định hằng tháng</h2><div>${state.recurs.map(x => `<button class="item" data-act="edit-recur" data-id="${x.id}"><span class="grow"><b>${esc(x.name)}</b><span class="meta">Ngày ${x.day} hằng tháng</span></span>${vnd(x.amount)}${chev}</button>`).join('') || '<p class="dim small" style="margin:0">Tiền mạng, điện thoại, gói đăng ký. Tới ngày app sẽ hỏi để ghi bằng một chạm.</p>'}</div><button class="link" data-act="edit-recur">Thêm khoản cố định</button></section>
-      <section class="card"><h2>Nguồn tiền</h2><div>${state.srcs.map(s => `<button class="item" data-act="edit-src" data-id="${s.id}"><span class="grow"><b>${esc(s.name)}</b></span><span class="dim small">${!s.later ? 'Trừ ngay' : s.rule === 'cycle' ? `Kiểm kê ${s.stmtDay}, trả ${s.dueDay}` : s.rule === 'same' ? 'Cùng ngày tháng sau' : 'Trả sau'}</span>${chev}</button>`).join('')}</div><button class="link" data-act="edit-src">Thêm nguồn tiền</button></section>
-      <section class="card"><h2>Sao lưu</h2><p class="dim small" style="margin:0 0 12px">Xóa dữ liệu trình duyệt, xóa biểu tượng app hoặc mất máy là mất hết. Hãy tải file sao lưu mỗi tuần.</p>
+      <section class="card"><h2>Danh mục và hạn mức mỗi tháng</h2><div>${state.cats.map(c => `<button class="item" data-act="edit-cat" data-id="${c.id}">${icon(c)}<span class="grow"><b>${esc(c.name)}</b></span><span class="dim">${c.limit ? vnd(c.limit) : 'Không giới hạn'}</span>${chev}</button>`).join('')}</div><button class="link" data-act="edit-cat">Thêm danh mục</button></section>`,
+      `<section class="card"><h2>Khoản cố định hằng tháng</h2><div>${state.recurs.map(x => `<button class="item" data-act="edit-recur" data-id="${x.id}"><span class="grow"><b>${esc(x.name)}</b><span class="meta">Ngày ${x.day} hằng tháng</span></span>${vnd(x.amount)}${chev}</button>`).join('') || '<p class="dim small" style="margin:0">Tiền mạng, điện thoại, gói đăng ký. Tới ngày app sẽ hỏi để ghi bằng một chạm.</p>'}</div><button class="link" data-act="edit-recur">Thêm khoản cố định</button></section>
+      <section class="card"><h2>Nguồn tiền</h2><div>${state.srcs.map(s => `<button class="item" data-act="edit-src" data-id="${s.id}"><span class="grow"><b>${esc(s.name)}</b></span><span class="dim small">${!s.later ? 'Trừ ngay' : s.rule === 'cycle' ? `Kiểm kê ${s.stmtDay}, trả ${s.dueDay}` : s.rule === 'same' ? 'Cùng ngày tháng sau' : 'Trả sau'}</span>${chev}</button>`).join('')}</div><button class="link" data-act="edit-src">Thêm nguồn tiền</button></section>`,
+      aiCard() + `<section class="card"><h2>Sao lưu</h2><p class="dim small" style="margin:0 0 12px">Xóa dữ liệu trình duyệt, xóa biểu tượng app hoặc mất máy là mất hết. Hãy tải file sao lưu mỗi tuần.</p>
         <div class="actions"><button class="btn" data-act="export">Tải file sao lưu</button><button class="btn" data-act="csv">Xuất CSV cho Excel</button></div></section>
-      <button class="btn danger wide" data-act="wipe">Xóa tất cả trên máy này</button>`;
+      <button class="btn danger wide" data-act="wipe">Xóa tất cả trên máy này</button>`);
     }
   };
 
@@ -421,7 +441,9 @@
   }
   const buttons = (ok, del) => `<p class="err" role="alert"></p><div class="actions">${del ? `<button type="button" class="btn danger" data-del>${del}</button>` : ''}<button type="button" class="btn" data-close>Hủy</button><button class="btn primary">${ok}</button></div>`;
   function confirmBox(title, text, ok, fn) {
-    open(`<h2>${esc(title)}</h2><p data-confirm style="margin:0">${esc(text)}</p>${buttons(ok)}`, () => { fn(); });
+    const form = open(`<h2>${esc(title)}</h2><p data-confirm style="margin:0">${esc(text)}</p>${buttons(ok)}`, () => { fn(); });
+    // Nút xác nhận việc xóa tô màu đỏ, để khó bấm nhầm hơn.
+    if (ok.startsWith('Xóa')) form.querySelector('.btn.primary').classList.add('warn');
   }
   const monthOptions = (selected, from, count) => {
     const list = Array.from({ length: count }, (_, i) => C.addMonths(from, i));
@@ -531,7 +553,7 @@
       <label class="amount-box"><span>Số tiền (đ)</span><input class="amount" name="amount" inputmode="numeric" data-money autocomplete="off" value="${e.amount ? fmt(e.amount) : ''}" placeholder="0"></label>
       <div class="chips" data-guess></div>
       <input name="note" maxlength="120" autocomplete="off" value="${esc(e.note)}" placeholder="Nội dung, ví dụ cơm trưa" aria-label="Nội dung">
-      <fieldset class="field"><legend>Tiêu cho gì</legend><div class="picks">${state.cats.map(c => `<label><input type="radio" name="cat" value="${c.id}" ${c.id === e.cat ? 'checked' : ''}>${icon(c)}<span>${esc(c.name)}</span></label>`).join('')}</div></fieldset>
+      <fieldset class="field"><legend>Tiêu cho gì</legend><div class="picks">${state.cats.map(c => `<label style="${hue(c)}"><input type="radio" name="cat" value="${c.id}" ${c.id === e.cat ? 'checked' : ''}>${icon(c)}<span>${esc(c.name)}</span></label>`).join('')}</div></fieldset>
       <div class="two"><input type="date" name="date" value="${e.date}" aria-label="Ngày chi"><div class="seg" role="radiogroup" aria-label="Cần hay muốn">${chip('need', 'can', 'Cần', e.need === 'can')}${chip('need', 'muon', 'Muốn', e.need === 'muon')}</div></div>
       <fieldset class="field"><legend>Nguồn tiền</legend><div class="chips tight">${state.srcs.map(s => chip('src', s.id, s.name, s.id === e.src)).join('')}</div></fieldset>
       ${planFields()}
@@ -867,6 +889,315 @@
     $('[data-file]', form).addEventListener('click', () => { dlg.close(); $('#file').click(); });
   }
 
+  /* ---------- Trợ lý AI ----------
+     Phần nói chuyện với AI nằm ở ai.js. Ở đây chỉ là giao diện: ô gõ, danh sách đề xuất, nút lưu.
+     AI chỉ đề xuất. Phải bấm Lưu thì mới ghi vào sổ. */
+  const I_CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+  const srcById = id => state.srcs.find(s => s.id === id) || state.srcs[0];
+  const catById = id => state.cats.find(c => c.id === id) || state.cats[state.cats.length - 1];
+  const optionsOf = (list, id) => list.map(x => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  const fullDate = iso => `${dm(iso)}/${iso.slice(0, 4)}`;
+  const aiSay = e => (e instanceof A.AIError ? e.message : 'Có lỗi khi xử lý: ' + e.message);
+  let aiJob = null, aiUrls = [], reviewBusy = '', reviewErr = null;
+  // Đóng hộp thoại thì hủy yêu cầu đang chờ và thu hồi ảnh xem trước.
+  dlg.addEventListener('close', () => { if (aiJob) aiJob.abort(); aiUrls.forEach(u => URL.revokeObjectURL(u)); aiUrls = []; });
+
+  // Thẻ trong trang Cài đặt.
+  function aiCard() {
+    const cfg = A.loadCfg();
+    return `<section class="card"><h2>Trợ lý AI</h2><p class="dim small" style="margin:0 0 12px">${cfg.key ? `Đang bật với key ${esc(A.keyTail(cfg.key))}, mô hình ${esc(A.modelOf(cfg.model).name)}.` : 'Ghi khoản chi bằng một câu, đọc ảnh sao kê, hỏi sổ và nhận xét tháng. Cần API key của riêng bạn và có mạng.'}</p>
+      <div class="actions">${cfg.key ? '<button class="btn primary" data-act="assistant">Mở Trợ lý</button><button class="btn" data-act="ai-setup">Đổi key, mô hình</button>' : '<button class="btn primary" data-act="ai-setup">Bật Trợ lý AI</button>'}</div></section>`;
+  }
+
+  function assistant() {
+    if (!A.loadCfg().key) { aiSetup(); return; }
+    dlg.innerHTML = `<form novalidate class="ai">
+      <div class="sheet-top"><button type="button" class="btn" data-close>Đóng</button><h2>Trợ lý AI</h2><button class="btn primary">Gửi</button></div>
+      <textarea name="q" rows="3" maxlength="${A.MAX_TEXT}" aria-label="Gõ khoản chi hoặc câu hỏi" placeholder="Gõ khoản chi hoặc câu hỏi. Ví dụ: trưa ăn bún 45k, đổ xăng 80k tiền mặt"></textarea>
+      <div class="ai-bar"><button type="button" class="btn" data-x="pick">${I_CAM}Đọc ảnh</button><small>Gửi cho AI: câu bạn gõ, tên danh mục, tên nguồn tiền. Nếu là câu hỏi thì thêm bảng số tổng của tháng.</small></div>
+      <input type="file" name="pics" accept="image/*" multiple hidden>
+      <p class="err" role="alert"></p>
+      <div class="ai-out" aria-live="polite"></div>
+      <button type="button" class="link" data-act="ai-setup">Cài đặt Trợ lý AI</button>
+    </form>`;
+    const form = $('form', dlg), f = form.elements, out = $('.ai-out', form), err = $('.err', form);
+    const sendBtn = $('.sheet-top .primary', form), pickBtn = $('[data-x="pick"]', form);
+    let props = [], whatifs = [], lastWhatif = null, pics = [], scanRes = null, scanSrc = '', sentHTML = '';
+
+    const examples = () => `<p class="dim small" style="margin:0">Thử một câu:</p><div class="chips">${['trưa ăn bún 45k, cà phê 30k', 'Tháng này ăn uống hết bao nhiêu?', 'Tuần này cà phê hết bao nhiêu?', 'Mua tai nghe 2 triệu trả góp 6 kỳ thì sao?'].map(t => `<button type="button" data-x="ex">${esc(t)}</button>`).join('')}</div>`;
+    const sentBox = r => `<details class="plain ai-sent"><summary>Đã gửi gì cho AI?</summary>${r.sent.map(t => `<pre>${esc(t)}</pre>`).join('')}<p class="dim small" style="margin:0">Lần này tốn khoảng ${fmt(r.cost)} đ tín dụng API.</p></details>`;
+    const lock = on => { sendBtn.disabled = on; f.q.disabled = on; pickBtn.disabled = on; };
+    // Chạy một việc cần chờ AI: khóa ô gõ, hiện vòng xoay và nút Dừng, xong thì mở khóa.
+    async function run(label, job) {
+      if (aiJob) return;
+      const mine = aiJob = new AbortController();
+      err.textContent = ''; lock(true);
+      out.innerHTML = `<div class="ai-wait"><i class="spin" aria-hidden="true"></i><span>${esc(label)}</span><button type="button" class="btn" data-x="stop">Dừng</button></div>`;
+      try { await job(mine.signal); } catch (e) {
+        out.innerHTML = e.code === 'stopped' ? examples() : '';
+        if (e.code !== 'stopped') err.textContent = aiSay(e);
+      } finally {
+        if (aiJob === mine) aiJob = null;
+        if (form.isConnected) lock(false);
+      }
+    }
+
+    /* Đề xuất khoản chi: mỗi dòng có ô tích, chọn lại được danh mục, nguồn tiền và số kỳ. */
+    const tenorOf = p => { const src = srcById(p.src); if (!src.later) return 0; const list = tenors(src); return list.includes(p.n) ? p.n : list.includes(p.periods) ? p.periods : list[0]; };
+    function laterLine(p) {
+      const src = srcById(p.src), n = tenorOf(p), first = C.firstDue(src, p.date), rate = C.rateOf(src.fees, n);
+      const items = C.buildItems(src.fees, p.amount, n, first.month, rate, { date: p.date, dueDay: first.dueDay }), fee = C.sum(items.map(i => i.fee || 0));
+      const when = first.dueDay ? fullDate(C.onDay(first.month, first.dueDay)) : monthName(first.month).toLowerCase();
+      return `Trả sau ${n} kỳ, kỳ đầu ${when}: ${fmt(items[0].amount)} đ. ${fee ? `Tổng lãi, phí ${fmt(fee)} đ.` : 'Không lãi, phí.'}${p.periods && !p.n && !tenors(src).includes(p.periods) ? ` Nguồn này không có ${p.periods} kỳ.` : ''}`;
+    }
+    function drawProps() {
+      const on = props.filter(p => p.on);
+      out.innerHTML = `<div class="props">${props.map((p, i) => {
+        const src = srcById(p.src), cat = catById(p.cat), list = src.later ? tenors(src) : [];
+        const warn = [p.flags.includes('date') ? 'AI ghi ngày lạ, app đã đổi thành hôm nay' : '', p.flags.includes('cat') ? 'chưa rõ danh mục, bạn chọn lại nhé' : ''].filter(Boolean).join('; ');
+        return `<div class="prop${p.on ? '' : ' off'}">
+          <label class="check"><input type="checkbox" data-i="${i}" data-f="on" ${p.on ? 'checked' : ''}><span><b>${esc(p.note || cat.name)}${p.need === 'muon' ? ' <i class="tag">Muốn</i>' : ''}</b><small>${esc(dateName(p.date))}${warn ? ` · <span class="warmtext">${esc(warn)}</span>` : ''}</small></span>${vnd(p.amount)}</label>
+          <div class="prop-set"><select data-i="${i}" data-f="cat" aria-label="Danh mục">${optionsOf(state.cats, p.cat)}</select><select data-i="${i}" data-f="src" aria-label="Nguồn tiền">${optionsOf(state.srcs, p.src)}</select>${list.length > 1 ? `<select data-i="${i}" data-f="n" aria-label="Số kỳ">${list.map(k => `<option value="${k}" ${k === tenorOf(p) ? 'selected' : ''}>${k} kỳ</option>`).join('')}</select>` : ''}</div>
+          ${src.later ? `<p class="dim small">${esc(laterLine(p))}</p>` : ''}
+        </div>`;
+      }).join('')}</div>
+      <button type="button" class="btn primary wide" data-x="save" ${on.length ? '' : 'disabled'}>${on.length ? `Lưu ${on.length} khoản · ${fmt(C.sum(on.map(p => p.amount)))} đ` : 'Chưa chọn khoản nào'}</button>
+      <p class="dim small" style="margin:0;text-align:center">Chưa ghi gì vào sổ cho tới khi bạn bấm Lưu.</p>${sentHTML}`;
+    }
+    function saveProps() {
+      const list = props.filter(p => p.on);
+      if (!list.length) return;
+      list.forEach(p => {
+        const e = { id: uid('e'), date: p.date, note: p.note, cat: p.cat, src: p.src, amount: p.amount, need: p.need }, src = srcById(p.src);
+        if (src.later) {
+          const n = tenorOf(p), debt = makeDebt(src, e, uid('d'), n, C.firstDue(src, p.date).month, C.rateOf(src.fees, n));
+          state.debts.push(debt); e.debtId = debt.id;
+        }
+        state.expenses.push(e);
+      });
+      ym = C.monthOf(list.map(p => p.date).sort().pop());
+      dlg.close();
+      commit(`Đã ghi ${list.length} khoản, tổng ${fmt(C.sum(list.map(p => p.amount)))} đ`);
+    }
+
+    /* Tính thử trả góp: AI chỉ đọc ra giá và số kỳ, còn lịch trả do app tính theo biểu phí của từng nguồn. */
+    function drawWhatif(r) {
+      const w = lastWhatif = r.whatif, list = w.src ? [srcById(w.src)] : state.srcs.filter(s => s.later), day = today();
+      whatifs = [];
+      const cards = list.map(src => {
+        const all = tenors(src), usual = [3, 6, 12].filter(k => all.includes(k)), first = C.firstDue(src, day);
+        const ks = w.periods ? [all.includes(w.periods) ? w.periods : all.reduce((a, b) => (Math.abs(b - w.periods) < Math.abs(a - w.periods) ? b : a))] : usual.length ? usual : all.slice(0, 3);
+        return `<section class="what"><h3>${esc(src.name)}</h3>${w.periods && !all.includes(w.periods) ? `<p class="dim small">Nguồn này không có ${w.periods} kỳ, app tính kỳ gần nhất.</p>` : ''}${ks.map(k => {
+          const rate = C.rateOf(src.fees, k), items = C.buildItems(src.fees, w.amount, k, first.month, rate, { date: day, dueDay: first.dueDay });
+          whatifs.push({ src: src.id, n: k });
+          return `<div class="sched"><p class="what-k"><b>${k} kỳ</b><span>${esc(rateText(src, k, rate))}</span></p>${schedHTML(items, first.dueDay)}<button type="button" class="link" data-x="take" data-i="${whatifs.length - 1}">Ghi khoản mua này</button></div>`;
+        }).join('')}</section>`;
+      }).join('');
+      out.innerHTML = `<p class="ai-say">${esc(w.note || 'Món này')}: <b>${fmt(w.amount)} đ</b>. App tính theo biểu phí bạn đã đặt cho từng nguồn trả sau, coi như mua hôm nay.</p>${cards || '<p class="dim">Bạn chưa có nguồn tiền trả sau nào. Thêm ở Cài đặt, mục Nguồn tiền.</p>'}<p class="dim small" style="margin:0">Đây là tính thử, chưa ghi gì vào sổ.</p>${sentHTML}`;
+    }
+
+    /* Hỏi theo điều kiện: AI chỉ hiểu câu hỏi, app tự lọc và tự cộng nên con số luôn khớp với sổ. */
+    function lookupHTML(q) {
+      const r = A.lookup(state, q), cat = q.cat && state.cats.find(c => c.id === q.cat), src = q.src && state.srcs.find(s => s.id === q.src);
+      const cond = [`Từ ${fullDate(q.from)} đến ${fullDate(q.to)}`, cat ? `danh mục ${cat.name}` : '', src ? `nguồn ${src.name}` : '', q.need === 'can' ? 'khoản cần' : q.need === 'muon' ? 'khoản muốn' : '', q.words.length ? `nội dung có chữ: ${q.labels.join(', ')}` : ''].filter(Boolean).join(' · ');
+      return `<div class="ai-total"><span>${esc(cond)}</span><b>${vnd(r.total)}</b><small>${r.count} khoản</small></div>
+        ${r.count ? `<div>${r.rows.slice(0, 30).map(e => expenseRow(e, true).replace("<button ", "<button type=\"button\" ")).join('')}</div>${r.count > 30 ? `<p class="dim small" style="margin:0">Còn ${r.count - 30} khoản nữa, xem ở Sổ chi.</p>` : ''}` : '<p class="dim" style="margin:0">Không có khoản nào khớp.</p>'}
+        <p class="dim small" style="margin:0">Con số này do app tự lọc và cộng từ sổ. AI chỉ giúp hiểu câu hỏi.</p>`;
+    }
+    function show(r, text) {
+      sentHTML = sentBox(r);
+      // Câu hỏi đã có câu trả lời thì dọn ô gõ để hỏi tiếp, và nhắc lại câu hỏi phía trên câu trả lời.
+      const asked = `<p class="ai-q">${esc(text)}</p>`, done = ['whatif', 'lookup', 'answer'].includes(r.kind);
+      if (r.kind === 'expenses') { props = r.items.map(x => Object.assign({ on: true, n: 0 }, x)); drawProps(); }
+      else if (r.kind === 'whatif') { drawWhatif(r); out.insertAdjacentHTML('afterbegin', asked); }
+      else if (r.kind === 'lookup') out.innerHTML = asked + lookupHTML(r.query) + sentHTML;
+      else out.innerHTML = `${r.kind === 'answer' ? asked : ''}<p class="ai-say">${esc(r.say)}</p>${r.kind === 'answer' ? '<p class="dim small" style="margin:0">Con số lấy từ bảng do app tính sẵn. Lời diễn giải là của AI và có thể sai, bạn đối chiếu ở Tổng quan nhé.</p>' : examples()}${sentHTML}`;
+      if (done && form.isConnected) f.q.value = '';
+      if (r.kind === 'expenses' && r.dropped) err.textContent = `Bỏ qua ${r.dropped} khoản vì số tiền không hợp lệ (app nhận từ 1.000 đ).`;
+    }
+    function send() {
+      const text = f.q.value.trim();
+      if (!text) { err.textContent = 'Gõ một khoản chi hoặc một câu hỏi.'; f.q.focus(); return; }
+      run('Đang hỏi AI…', async signal => show(await A.ask(text, state, today(), signal), text));
+    }
+
+    /* Đọc ảnh: chọn ảnh, xem lại rồi mới gửi. AI chép các dòng giao dịch, app dò với sổ ngay trên máy. */
+    const FLOW = { in: 'Tiền vào', debt: 'Trả nợ, trả góp', other: 'Không rõ' };
+    async function pick(files) {
+      const list = files.slice(0, A.MAX_IMAGES);
+      if (!list.length || aiJob) return;
+      err.textContent = files.length > A.MAX_IMAGES ? `Mỗi lần tối đa ${A.MAX_IMAGES} ảnh, app lấy ${A.MAX_IMAGES} ảnh đầu.` : '';
+      out.innerHTML = '<div class="ai-wait"><i class="spin" aria-hidden="true"></i><span>Đang chuẩn bị ảnh…</span></div>';
+      try {
+        const ready = [];
+        for (const file of list) ready.push(await A.shrink(file));
+        pics = ready;
+        const urls = list.map(file => URL.createObjectURL(file));
+        aiUrls.push(...urls);
+        out.innerHTML = `<div class="ai-pics">${urls.map((u, i) => `<img src="${u}" alt="Ảnh ${i + 1}">`).join('')}</div>
+          <p class="ai-say">Đã chọn ${pics.length} ảnh. Cả tấm ảnh sẽ được gửi cho AI, gồm mọi thứ nhìn thấy trong ảnh như số dư, số tài khoản, tên người.</p>
+          ${pics.some(p => p.small) ? '<p class="dim small" style="margin:0">Có ảnh rất dài nên bị thu nhỏ nhiều, chữ có thể khó đọc. Nên chụp từng màn hình.</p>' : ''}
+          <div class="actions"><button type="button" class="btn" data-x="drop">Bỏ</button><button type="button" class="btn primary" data-x="scan">Gửi ${pics.length} ảnh</button></div>`;
+      } catch (e) { out.innerHTML = ''; err.textContent = aiSay(e); }
+    }
+    function drawScan() {
+      const r = scanRes, rows = r.rows, on = rows.filter(x => x.on);
+      const fresh = rows.filter(x => x.flow === 'out' && !x.match).length, had = rows.filter(x => x.match).length, rest = rows.length - fresh - had;
+      const cash = state.srcs.filter(s => !s.later);
+      out.innerHTML = (!rows.length ? `<p class="ai-say">${esc(r.message || 'AI không thấy giao dịch nào trong ảnh. Hãy thử ảnh chụp màn hình lịch sử giao dịch hoặc hóa đơn.')}</p>` : `<p class="ai-say">Đọc được ${rows.length} dòng: <b>${fresh} chưa ghi</b>, ${had} đã có trong sổ${rest ? `, ${rest} dòng khác` : ''}.${r.dropped ? ` Bỏ qua ${r.dropped} dòng vì số tiền không hợp lệ.` : ''}${r.message ? ' ' + esc(r.message) : ''}</p>
+        <label class="field"><span>Ghi các khoản đã chọn vào nguồn</span><select data-f="scansrc">${optionsOf(cash.length ? cash : state.srcs, scanSrc)}</select></label>
+        <div class="props">${rows.map((x, i) => {
+          const hit = x.match && state.expenses.find(e => e.id === x.match), cat = catById(x.cat);
+          const tag = hit ? '<i class="tag had">Đã có trong sổ</i>' : x.flow === 'out' ? '<i class="tag new">Chưa ghi</i>' : `<i class="tag">${FLOW[x.flow]}</i>`;
+          return `<div class="prop${x.on ? '' : ' off'}">
+            <label class="check"><input type="checkbox" data-list="scan" data-i="${i}" data-f="on" ${x.on ? 'checked' : ''} ${x.flow === 'in' ? 'disabled' : ''}><span><b>${esc(x.note || cat.name)}</b><small>${esc(x.flags.length ? 'Không rõ ngày, tạm ghi hôm nay' : dateName(x.date))} ${tag}</small>${hit ? `<small>Khớp với: ${esc(hit.note || catById(hit.cat).name)}, ${esc(dm(hit.date))}</small>` : ''}</span>${vnd(x.amount)}</label>
+            <div class="prop-set"><select data-list="scan" data-i="${i}" data-f="cat" aria-label="Danh mục">${optionsOf(state.cats, x.cat)}</select></div>
+          </div>`;
+        }).join('')}</div>
+        <button type="button" class="btn primary wide" data-x="savescan" ${on.length ? '' : 'disabled'}>${on.length ? `Lưu ${on.length} khoản · ${fmt(C.sum(on.map(x => x.amount)))} đ` : 'Chưa chọn khoản nào'}</button>
+        <p class="dim small" style="margin:0;text-align:center">So lại số tiền với ảnh trước khi lưu. AI có thể đọc nhầm chữ số.</p>`) + sentHTML;
+    }
+    function scan() {
+      const images = pics;
+      if (!images.length) return;
+      run('Đang đọc ảnh, có thể mất nửa phút…', async signal => {
+        const r = await A.scan(images, state, today(), signal);
+        r.rows.forEach(x => { x.on = x.flow === 'out' && !x.match; });
+        scanRes = r; scanSrc = r.src || A.defaultSrc(state).id; sentHTML = sentBox(r);
+        drawScan();
+      });
+    }
+    function saveScan() {
+      const list = scanRes.rows.filter(x => x.on);
+      if (!list.length) return;
+      list.forEach(x => state.expenses.push({ id: uid('e'), date: x.date, note: x.note, cat: x.cat, src: scanSrc, amount: x.amount, need: x.need }));
+      ym = C.monthOf(list.map(x => x.date).sort().pop());
+      dlg.close();
+      commit(`Đã ghi ${list.length} khoản từ ảnh, tổng ${fmt(C.sum(list.map(x => x.amount)))} đ`);
+    }
+
+    form.addEventListener('submit', ev => { ev.preventDefault(); send(); });
+    // Máy tính: Enter để gửi, Shift+Enter để xuống dòng. Điện thoại: Enter vẫn là xuống dòng.
+    f.q.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && matchMedia('(pointer: fine)').matches) { ev.preventDefault(); send(); } });
+    f.pics.addEventListener('change', () => { const files = [...f.pics.files]; f.pics.value = ''; pick(files); });
+    form.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-x]');
+      if (!b) return;
+      const x = b.dataset.x;
+      if (x === 'ex') { f.q.value = b.textContent; f.q.focus(); }
+      else if (x === 'stop') { if (aiJob) aiJob.abort(); }
+      else if (x === 'pick') f.pics.click();
+      else if (x === 'drop') { pics = []; out.innerHTML = examples(); }
+      else if (x === 'scan') scan();
+      else if (x === 'save') saveProps();
+      else if (x === 'savescan') saveScan();
+      else if (x === 'take') {
+        const t = whatifs[Number(b.dataset.i)];
+        props = [{ note: lastWhatif.note, amount: lastWhatif.amount, date: today(), cat: A.fallbackCat(state).id, src: t.src, need: 'muon', periods: t.n, n: t.n, flags: ['cat'], on: true }];
+        drawProps();
+      }
+    });
+    out.addEventListener('change', ev => {
+      const t = ev.target, field = t.dataset.f, i = Number(t.dataset.i);
+      if (!field) return;
+      if (field === 'scansrc') { scanSrc = t.value; return; }
+      if (t.dataset.list === 'scan') {
+        const x = scanRes.rows[i];
+        if (field === 'on') x.on = t.checked; else x.cat = t.value;
+        drawScan();
+      } else {
+        const p = props[i];
+        if (field === 'on') p.on = t.checked; else if (field === 'n') p.n = Number(t.value); else p[field] = t.value;
+        if (field === 'cat') p.flags = p.flags.filter(k => k !== 'cat');
+        drawProps();
+      }
+      const again = $(`[data-i="${i}"][data-f="${field}"]`, out);
+      if (again) again.focus({ preventScroll: true });
+    });
+
+    out.innerHTML = examples();
+    if (dlg.open) dlg.close();
+    dlg.showModal();
+    dlg.scrollTop = 0;
+    f.q.focus();
+  }
+
+  // Form nhập key. Key chỉ nằm trong ô này và trong bộ nhớ của trình duyệt trên máy này.
+  function aiSetup() {
+    const cfg = A.loadCfg(), has = Boolean(cfg.key);
+    const chip = (value, label, on) => `<label><input type="radio" name="model" value="${value}" ${on ? 'checked' : ''}><span>${esc(label)}</span></label>`;
+    const form = open(`<h2>Trợ lý AI</h2>
+      <p class="dim small" style="margin:0">Trợ lý dùng Claude của Anthropic qua API key của riêng bạn. Key chỉ lưu trên máy này, không nằm trong file sao lưu hay mã chuyển máy.</p>
+      <label class="field"><span>API key${has ? `. Đang lưu key ${esc(A.keyTail(cfg.key))}` : ''}</span><input name="key" class="secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${has ? 'Để trống nếu giữ key đang lưu' : 'Dán key bắt đầu bằng sk-ant-'}"></label>
+      <fieldset class="field"><legend>Mô hình</legend><div class="chips tight">${A.MODELS.map(m => chip(m.id, m.name, m.id === cfg.model)).join('')}</div><p class="dim small" data-hint style="margin:6px 0 0"></p></fieldset>
+      <div class="ai-bar"><button type="button" class="btn" data-x="test">Thử kết nối</button><small data-test role="status"></small></div>
+      <details class="plain"><summary>App gửi gì cho AI?</summary><ul class="ai-list">
+        <li><b>Ghi bằng một câu:</b> câu bạn gõ, tên danh mục, tên nguồn tiền, ngày hôm nay.</li>
+        <li><b>Hỏi sổ:</b> thêm bảng số tổng của tháng này: thu nhập, để dành, đã tiêu, tổng theo danh mục, tên và số còn lại của từng khoản nợ, từng quỹ. Không gửi danh sách từng khoản chi.</li>
+        <li><b>Hỏi theo điều kiện</b> (ví dụ tuần này cà phê hết bao nhiêu): AI nhận câu hỏi và bảng số tổng như trên, rồi trả về điều kiện lọc. App tự lọc và cộng trên máy.</li>
+        <li><b>Đọc ảnh:</b> cả tấm ảnh bạn chọn, đã thu nhỏ. Việc so với sổ làm ngay trên máy.</li>
+        <li><b>Nhận xét tháng:</b> bảng số tổng của tháng, không có tên khoản nợ hay tên quỹ.</li>
+        <li>Dữ liệu đi thẳng từ máy này tới api.anthropic.com. Theo tài liệu của Anthropic (xem ngày 22/12/2026), dữ liệu gửi qua API không dùng để huấn luyện nếu bạn không cho phép và được xóa trong 30 ngày, trừ khi vi phạm chính sách sử dụng.</li>
+      </ul></details>
+      <details class="plain"><summary>Lấy API key ở đâu?</summary><ul class="ai-list">
+        <li>Gói Max, Ultra, Team có kèm tín dụng API mỗi tháng. Nhận ở claude.ai, mục Settings, Billing, API credits (mở bằng trình duyệt).</li>
+        <li>Mở platform.claude.com/keys/api-keys rồi bấm Create key. Ở mục Scope hãy chọn một workspace, đừng chọn Organization.</li>
+        <li>Console chỉ hiện key một lần. Chép rồi dán ngay vào ô ở trên.</li>
+        <li>Đừng gửi key cho ai và đừng dán key vào khung chat.</li>
+      </ul></details>
+      ${buttons('Lưu', has ? 'Xóa key' : '')}`, f => {
+      const typed = f.elements.key.value.trim(), bad = typed || !has ? A.checkKey(typed) : '';
+      if (bad) return bad;
+      const next = Object.assign(A.loadCfg(), { model: f.elements.model.value });
+      if (typed) { next.key = typed; next.noFallback = false; }
+      if (!A.saveCfg(next)) return 'Trình duyệt đang chặn lưu dữ liệu nên chưa lưu được key.';
+      render(); toast(typed ? 'Đã lưu key. Mở Trợ lý bằng nút ngôi sao.' : 'Đã lưu');
+    });
+    const status = $('[data-test]', form), hint = $('[data-hint]', form), testBtn = $('[data-x="test"]', form);
+    const syncHint = () => { hint.textContent = A.modelOf(form.elements.model.value).hint; };
+    form.addEventListener('change', syncHint); syncHint();
+    // Thử bằng một câu mẫu, không gửi dữ liệu nào của sổ.
+    testBtn.addEventListener('click', async () => {
+      const typed = form.elements.key.value.trim(), bad = typed || !has ? A.checkKey(typed) : '';
+      if (bad) { status.className = 'bad'; status.textContent = bad; return; }
+      if (aiJob) return;
+      const mine = aiJob = new AbortController();
+      testBtn.disabled = true; status.className = ''; status.textContent = 'Đang thử, chờ vài giây…';
+      try {
+        const r = await A.test(typed || cfg.key, form.elements.model.value, mine.signal);
+        status.className = r.ok ? 'good' : 'warmtext';
+        status.textContent = r.ok ? `Kết nối tốt. AI đọc câu mẫu "cà phê 30k" ra đúng 30.000 đ. Lần thử tốn khoảng ${fmt(r.cost)} đ.` : 'Kết nối được, nhưng AI đọc câu mẫu chưa đúng. Vẫn dùng được, bạn nhớ xem kỹ đề xuất trước khi lưu.';
+      } catch (e) {
+        status.className = 'bad'; status.textContent = e.code === 'stopped' ? '' : aiSay(e);
+      } finally {
+        if (aiJob === mine) aiJob = null;
+        testBtn.disabled = false;
+      }
+    });
+    const del = $('[data-del]', form);
+    if (del) del.addEventListener('click', () => {
+      dlg.close();
+      confirmBox('Xóa key khỏi máy này?', 'App sẽ quên key và tắt Trợ lý AI trên máy này. Key trong Claude Console vẫn còn hiệu lực, muốn hủy hẳn thì xóa nó ở đó.', 'Xóa key', () => { A.saveCfg(Object.assign(A.loadCfg(), { key: '' })); render(); toast('Đã xóa key khỏi máy này'); });
+    });
+  }
+
+  // Nhận xét tháng đang xem. Lưu lại cùng chỗ với key (không vào file sao lưu), giữ tối đa 24 tháng.
+  async function aiReview() {
+    if (reviewBusy) return;
+    const month = ym;
+    reviewBusy = month; reviewErr = null; render();
+    try {
+      const r = await A.review(state, month, today()), cfg = A.loadCfg();
+      cfg.reviews[month] = { at: Date.now(), points: r.points };
+      Object.keys(cfg.reviews).sort().slice(0, -24).forEach(k => delete cfg.reviews[k]);
+      if (!A.saveCfg(cfg)) throw new Error('trình duyệt đang chặn lưu dữ liệu');
+      toast(`Đã viết nhận xét, tốn khoảng ${fmt(r.cost)} đ`);
+    } catch (e) { reviewErr = { ym: month, text: aiSay(e) }; } finally {
+      reviewBusy = '';
+      if (page === 'home') render(); // đang ở trang khác thì không vẽ lại, kẻo làm mất chỗ đang gõ
+    }
+  }
+
   /* ---------- Sao lưu ---------- */
   async function download(name, text, type) {
     // iPhone: app ngoài màn hình chính không tải file kiểu thường được, nên mở bảng chia sẻ để lưu vào Tệp.
@@ -897,7 +1228,7 @@
   const acts = {
     'add-expense': () => expenseForm(),
     'edit-expense': d => expenseForm(d.id),
-    month: d => { ym = C.addMonths(ym, Number(d.n)); render(); },
+    month: d => { ym = C.addMonths(ym, Number(d.n)); render(); enter(); },
     'edit-plan': planForm,
     'copy-plan': () => { const from = prevPlan(); if (from) { state.months[ym] = JSON.parse(JSON.stringify(state.months[from])); commit('Đã chép kế hoạch, hãy xem lại số'); } },
     'edit-debt': d => debtForm(d.id),
@@ -929,14 +1260,18 @@
     export: () => download(`so-chi-tieu-${today()}.json`, JSON.stringify(state, null, 1), 'application/json'),
     send: sendForm,
     receive: receiveForm,
-    'this-month': () => { ym = C.monthOf(today()); render(); },
+    'this-month': () => { ym = C.monthOf(today()); render(); enter(); },
     'pay-late': () => {
       const auto = C.autoDebtIds(state), items = state.debts.filter(d => !auto.has(d.id)).flatMap(d => d.items.filter(i => C.isOverdue(d, i, today())));
       confirmBox('Đã trả hết khoản quá hạn?', `${items.length} kỳ, tổng ${fmt(C.sum(items.map(i => i.amount)))} đ, sẽ được đánh dấu đã trả.`, 'Đã trả', () => { items.forEach(i => C.setPaid(i, true, Date.now())); commit('Đã đánh dấu'); });
     },
     csv,
-    wipe: () => confirmBox('Xóa tất cả?', 'Mọi khoản chi, khoản nợ và kế hoạch trên máy này sẽ mất, không lấy lại được nếu chưa có file sao lưu.', 'Xóa tất cả', () => {
+    assistant,
+    'ai-setup': aiSetup,
+    'ai-review': aiReview,
+    wipe: () => confirmBox('Xóa tất cả?', 'Mọi khoản chi, khoản nợ và kế hoạch trên máy này sẽ mất, không lấy lại được nếu chưa có file sao lưu.' + (A.loadCfg().key ? ' API key của Trợ lý AI cũng bị xóa khỏi máy này.' : ''), 'Xóa tất cả', () => {
       try { [KEY, OLD, BROKEN].forEach(k => localStorage.removeItem(k)); } catch (e) { /* bị chặn */ }
+      A.clearCfg();
       state = C.defaults(); ym = C.monthOf(today()); startNote = ''; render(); toast('Đã xóa');
     })
   };
@@ -977,6 +1312,7 @@
   if (upgraded && !startNote) save();
   ym = C.monthOf(today());
   render();
+  enter();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

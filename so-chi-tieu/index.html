@@ -2,6 +2,8 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
+<!-- Trang này giữ API key của Trợ lý AI, nên chỉ cho chạy mã của chính app và chỉ cho gửi dữ liệu tới api.anthropic.com. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sổ chi tiêu</title>
 <meta name="description" content="Ghi chi tiêu, trả nợ và biết hôm nay còn được tiêu bao nhiêu.">
@@ -24,22 +26,28 @@
     <button class="now" data-act="this-month" title="Về tháng này"></button>
     <button class="icon-btn" data-act="month" data-n="1" aria-label="Tháng sau"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
+  <button class="icon-btn ai-btn" data-act="assistant" aria-label="Trợ lý AI"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.9 4.9 1.8-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8zM18.5 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg></button>
   <button class="icon-btn" data-go="settings" aria-label="Cài đặt">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
   </button>
 </header>
 <main id="view" tabindex="-1"></main>
+<!-- Điện thoại: thanh dưới đáy, nút + ở giữa. Màn hình rộng: cột bên trái, có thêm tên app và mục Cài đặt. -->
 <nav class="tabs" aria-label="Điều hướng">
+  <div class="brand" aria-hidden="true"><img src="icons/icon-192.png" alt="" width="40" height="40"><b>Sổ chi tiêu</b></div>
+  <button class="add" data-act="add-expense" aria-label="Ghi khoản chi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Ghi khoản chi</span></button>
   <button data-go="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"/></svg><span>Tổng quan</span></button>
   <button data-go="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span>Sổ chi</span></button>
-  <button class="add" data-act="add-expense" aria-label="Ghi khoản chi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <button data-go="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5zM5 10h14M9 3v4M15 3v4"/></svg><span>Kế hoạch</span></button>
   <button data-go="debts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v11H3zM3 11h18M7 15h4"/></svg><span>Nợ, quỹ</span></button>
+  <button class="ai-nav" data-act="assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.9 4.9 1.8-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8zM18.5 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg><span>Trợ lý AI</span></button>
+  <button class="wide-only" data-go="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Cài đặt</span></button>
 </nav>
 <dialog id="dlg"></dialog>
 <input type="file" id="file" hidden>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="calc.js"></script>
+<script src="ai.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

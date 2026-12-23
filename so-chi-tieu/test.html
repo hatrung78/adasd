@@ -5,6 +5,7 @@
 <body>
 <pre id="out"></pre>
 <script src="calc.js"></script>
+<script src="ai.js"></script>
 <script>
 const results = [];
 const eq = (name, got, want) => results.push([JSON.stringify(got) === JSON.stringify(want), name, got, want]);
@@ -218,7 +219,184 @@ eq('nâng cấp phí một lần', [C.addFees(ofe), C.addFees(ofe), ofe.srcs.map
 throws('chặn biểu phí lạ', () => { const x = JSON.parse(JSON.stringify(fs2)); x.srcs[3].fees.rates['<b>'] = 1; C.cleanState(x); });
 throws('chặn % quá lớn', () => { const x = JSON.parse(JSON.stringify(fs2)); x.srcs[3].fees.rates['3'] = 99; C.cleanState(x); });
 
-const bad = results.filter(x => !x[0]);
-document.getElementById('out').textContent = `${results.length - bad.length}/${results.length} đạt\n` +
-  bad.map(x => `SAI ${x[1]}: ra ${JSON.stringify(x[2])}, cần ${JSON.stringify(x[3])}`).join('\n');
+/* ---------- Trợ lý AI: các hàm không cần mạng ---------- */
+{
+const A = AI, T = '2026-12-22';
+const st = C.defaults();
+st.expenses = [
+  { id: 'e1', date: '2026-12-20', note: 'Cà phê sáng', cat: 'c1', src: 's1', amount: 30000, need: 'muon' },
+  { id: 'e2', date: '2026-12-21', note: 'Đổ xăng', cat: 'c2', src: 's2', amount: 80000, need: 'can' },
+  { id: 'e3', date: '2026-12-21', note: 'cafe với bạn', cat: 'c1', src: 's2', amount: 45000, need: 'muon' },
+  { id: 'e4', date: '2026-11-30', note: 'CF', cat: 'c1', src: 's1', amount: 25000, need: 'muon' }
+];
+const codeOf = fn => { try { fn(); return 'không lỗi'; } catch (e) { return e.code; } };
+
+eq('key trống', Boolean(A.checkKey('')), true);
+eq('key có dấu cách', Boolean(A.checkKey('sk-ant-thu abc-0123456789012345')), true);
+eq('key quản trị bị từ chối', /quản trị/.test(A.checkKey('sk-ant-admin01-' + 'x'.repeat(30))), true);
+eq('key đúng dạng', A.checkKey('  sk-ant-thu-' + 'x'.repeat(30) + ' '), '');
+eq('đuôi key', A.keyTail('sk-ant-thu-abcd1234'), '…1234');
+
+const hOpus = A.headers('k', 'claude-opus-5-6', false), hHaiku = A.headers('k', 'claude-haiku-5-5', false);
+const bd = A.body({ model: 'claude-opus-5-6', system: 's', content: 'c', schema: { type: 'object' }, effort: 'low', maxTokens: 4000 }, true);
+eq('đầu thư cho trình duyệt', [hOpus['anthropic-dangerous-direct-browser-access'], hOpus['anthropic-version'], hOpus['x-api-key']], ['true', '2026-10-21', 'k']);
+eq('Opus kèm dự phòng', [hOpus['anthropic-beta'], A.body({ model: 'claude-opus-5-6', system: 's', content: 'c', schema: {} }, false).fallbacks], ['server-side-fallback-2026-07-01', 'default']);
+eq('Haiku không kèm dự phòng', ['anthropic-beta' in hHaiku, 'fallbacks' in A.body({ model: 'claude-haiku-5-5', system: 's', content: 'c', schema: {} }, false)], [false, false]);
+eq('thân yêu cầu', [bd.model, bd.max_tokens, bd.messages[0].role, bd.output_config.effort, bd.output_config.format.type, 'temperature' in bd, 'thinking' in bd, 'fallbacks' in bd], ['claude-opus-5-6', 4000, 'user', 'low', 'json_schema', false, false, false]);
+
+const reply = (stop, text) => ({ stop_reason: stop, content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: '{"kind":"x"}' }, { type: 'text', text }] });
+eq('đọc khối chữ cuối', A.read(reply('end_turn', '{"kind":"answer"}')).kind, 'answer');
+eq('bị từ chối', codeOf(() => A.read(reply('refusal', ''))), 'refusal');
+eq('bị cắt', codeOf(() => A.read(reply('max_tokens', '{"a":'))), 'cut');
+eq('sai khuôn', codeOf(() => A.read(reply('schema_enforcement_failed', ''))), 'schema');
+eq('JSON hỏng', codeOf(() => A.read(reply('end_turn', '{"a":'))), 'parse');
+eq('không có chữ', codeOf(() => A.read({ stop_reason: 'end_turn', content: [] })), 'empty');
+
+const ex = (status, type, message, details) => A.explain(status, { type: 'error', error: { type, message, details }, request_id: 'req_1' });
+eq('401 là sai key', ex(401, 'authentication_error', 'invalid x-api-key').code, 'key');
+eq('hết tín dụng', ex(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API.').code, 'credit');
+eq('key cả tổ chức', ex(400, 'invalid_request_error', 'This key is not scoped to a workspace; the request must include the anthropic-workspace-id header').code, 'scope');
+eq('429 thử lại được', [ex(429, 'rate_limit_error', 'x').code, ex(429, 'rate_limit_error', 'x').retry], ['busy', true]);
+eq('chạm hạn mức thì không thử lại', [ex(429, 'rate_limit_error', 'x', { error_code: 'enforced_spend_limit_reached' }).code, ex(429, 'rate_limit_error', 'x', { error_code: 'enforced_spend_limit_reached' }).retry], ['limit', false]);
+eq('529 thử lại được', ex(529, 'overloaded_error', 'Overloaded').retry, true);
+eq('400 khác kèm mã yêu cầu', /req_1/.test(ex(400, 'invalid_request_error', 'bad thing').message), true);
+eq('ước tiền Opus', A.cost('claude-opus-5-6', { input_tokens: 1000, output_tokens: 500 }), 364);
+eq('ước tiền tối thiểu 1 đ', A.cost('claude-haiku-5-5', { input_tokens: 10, output_tokens: 1 }), 1);
+
+eq('tìm tên không dấu', A.byName(st.cats, 'an uong').id, 'c1');
+eq('tìm tên dài', A.byName(st.srcs, 'thẻ tín dụng').id, 's6');
+eq('tìm tên ngắn', A.byName(st.srcs, 'Thẻ').id, 's3');
+eq('tên lạ', A.byName(st.cats, 'du lịch vũ trụ'), undefined);
+
+const ce = A.cleanExpenses([
+  { note: '  bún   chả ', amount: 45000, date: '2026-12-22', category: 'ăn uống', source: '', need: 'can', periods: 0 },
+  { note: 'thiếu số 0', amount: 500, date: '2026-12-22', category: 'Ăn uống', source: '', need: 'can', periods: 0 },
+  { note: 'vé xem phim', amount: 180000, date: '2026-13-45', category: 'không có', source: 'thẻ', need: 'muon', periods: 99 },
+  { note: 'số vô lý', amount: 1.5e12, date: '2026-12-22', category: 'Khác', source: '', need: 'can', periods: 0 }
+], st, T);
+eq('bỏ khoản sai số tiền', [ce.items.length, ce.dropped], [2, 2]);
+eq('khoản đúng, nguồn lấy theo lần ghi gần nhất', ce.items[0], { note: 'bún chả', amount: 45000, date: T, cat: 'c1', src: 's1', need: 'can', periods: 0, flags: ['src'] });
+eq('ngày sai về hôm nay, danh mục lạ về Khác', [ce.items[1].date, ce.items[1].cat, ce.items[1].src, ce.items[1].periods, ce.items[1].flags], [T, 'c8', 's3', 0, ['cat', 'date']]);
+eq('ngày quá xa bị gắn cờ', A.cleanExpenses([{ note: 'x', amount: 20000, date: '2020-01-01', category: 'Khác', source: 'Tiền mặt', need: 'can', periods: 3 }], st, T).items[0], { note: 'x', amount: 20000, date: T, cat: 'c8', src: 's1', need: 'can', periods: 3, flags: ['date'] });
+
+eq('tính thử cần giá', A.cleanWhatif({ note: 'x', amount: 0, periods: 6, source: '' }, st), null);
+eq('tính thử chỉ nhận nguồn trả sau', A.cleanWhatif({ note: 'Tai nghe', amount: 2000000, periods: 6, source: 'Tiền mặt' }, st), { note: 'Tai nghe', amount: 2000000, periods: 6, src: '' });
+eq('tính thử nhận SPayLater', A.cleanWhatif({ note: 'Tai nghe', amount: 2000000, periods: 6, source: 'spaylater' }, st).src, 's4');
+
+const q1 = A.cleanLookup({ from: '2026-12-01', to: '2026-12-22', category: '', source: '', need: 'all', keywords: ['Cà phê', 'cafe', 'CF', 'cà phê'] }, st, T);
+const r1 = A.lookup(st, q1);
+eq('điều kiện tìm', q1, { from: '2026-12-01', to: '2026-12-22', cat: '', src: '', need: '', words: ['ca phe', 'cafe', 'cf'], labels: ['Cà phê', 'cafe', 'CF'] });
+eq('app tự cộng', [r1.count, r1.total, r1.rows.map(e => e.id)], [2, 75000, ['e3', 'e1']]);
+eq('từ ngắn phải đứng riêng', A.lookup(st, A.cleanLookup({ from: '2026-11-01', to: '2026-11-30', keywords: ['cf'] }, st, T)).count, 1);
+eq('ngày đảo thì đổi lại', A.cleanLookup({ from: '2026-12-22', to: '2026-12-01' }, st, T).from, '2026-12-01');
+eq('ngày sai thì lấy tháng này', [A.cleanLookup({ from: 'abc', to: '' }, st, T).from, A.cleanLookup(null, st, T).to], ['2026-12-01', T]);
+eq('lọc theo nguồn và mức cần', A.lookup(st, A.cleanLookup({ from: '2026-12-01', to: '2026-12-31', source: 'chuyển khoản', need: 'can' }, st, T)).total, 80000);
+
+const sc = A.cleanScan({ kind: 'statement', source: 'chuyển khoản', message: '', rows: [
+  { date: '2026-12-21', amount: 80000, note: 'Petrolimex', category: 'Đi lại', need: 'can', flow: 'out' },
+  { date: '2026-12-22', amount: 45000, note: 'Highlands', category: 'Ăn uống', need: 'muon', flow: 'out' },
+  { date: '2026-12-22', amount: 45000, note: 'Highlands lần hai', category: 'Ăn uống', need: 'muon', flow: 'out' },
+  { date: '2026-12-20', amount: 30000, note: 'Được chuyển đến', category: 'Khác', need: 'can', flow: 'in' },
+  { date: '', amount: 520000, note: 'Thanh toán SPayLater', category: 'Khác', need: 'can', flow: 'debt' },
+  { date: '2026-12-22', amount: 12, note: 'hỏng', category: 'Khác', need: 'can', flow: 'weird' }
+] }, st, T);
+A.matchLedger(sc.rows, st.expenses);
+eq('đọc ảnh: loại, nguồn, số dòng', [sc.kind, sc.src, sc.rows.length, sc.dropped], ['statement', 's2', 5, 1]);
+eq('dò với sổ, mỗi khoản khớp một dòng', sc.rows.map(r => r.match), ['e2', 'e3', null, null, null]);
+eq('dòng thiếu ngày được gắn cờ', sc.rows[4].flags, ['nodate']);
+eq('ảnh rác', A.cleanScan(null, st, T), { kind: 'other', rows: [], dropped: 0, src: '', message: '' });
+
+eq('không có khoản hợp lệ thì hỏi lại', A.interpret({ kind: 'expenses', expenses: [], whatif: {}, lookup: {}, answer: '' }, st, T).kind, 'unclear');
+eq('trả lời bằng lời', A.interpret({ kind: 'answer', answer: ' Bạn đã chi 75.000 đ. ' }, st, T), { kind: 'answer', say: 'Bạn đã chi 75.000 đ.' });
+eq('rác thì thành chưa hiểu', [A.interpret(null, st, T).kind, A.interpret({ kind: 'need_data', answer: '' }, st, T).kind], ['unclear', 'unclear']);
+
+st.months['2026-12'] = { incomes: [{ name: 'Lương', amount: 10000000 }], saving: 2000000 };
+const sheet = A.facts(st, '2026-12', T, true);
+eq('bảng số liệu có ngân sách', /ngân sách chi tiêu 8\.000\.000/.test(sheet), true);
+eq('bảng số liệu có danh mục', /- Ăn uống: đã chi 75\.000/.test(sheet), true);
+eq('bảng số liệu không có từng khoản chi', /Cà phê sáng|cafe với bạn|Đổ xăng/.test(sheet), false);
+st.debts = [{ id: 'd9', name: 'SPayLater: Tai nghe bí mật', dueDay: 10, items: [{ month: '2027-01', amount: 520000, paid: false }] }];
+st.goals = [{ id: 'g1', name: 'Mua xe bí mật', target: 20000000, deadline: '2027-06', log: [{ date: '2026-12-01', amount: 5000000 }] }];
+eq('nhận xét tháng không gửi tên nợ, tên quỹ', /bí mật/.test(A.facts(st, '2026-12', T, false)), false);
+eq('hỏi sổ có tên nợ và hạn', /Tai nghe bí mật: còn 520\.000 trong 1 kỳ; kỳ tới hạn 10\/1\/2027/.test(A.facts(st, '2026-12', T, true)), true);
+
+const rq = A.askRequest('cà phê 30k', st, T, ''), sq = A.scanRequest([{ type: 'image/jpeg', data: 'AAAA' }], st, T);
+eq('câu kể không phải câu hỏi', A.isQuestion('trưa ăn bún 45k, đổ xăng 80k'), false);
+eq('câu hỏi', [A.isQuestion('tháng này ăn uống hết bao nhiêu'), A.isQuestion('còn tiền không?')], [true, true]);
+eq('ghi một câu không gửi số tiền nào của sổ', /\d\.\d{3}/.test(rq.content), false);
+eq('ghi một câu có gửi tên danh mục và câu gõ', /- Ăn uống/.test(rq.content) && /cà phê 30k/.test(rq.content), true);
+eq('ảnh đứng trước chữ', sq.content.map(b => b.type), ['image', 'text']);
+eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required.length, sq.schema.required], [false, 5, ['kind', 'source', 'rows', 'message']]);
+eq('nhận xét tối đa 5 ý', A.cleanReview({ points: Array.from({ length: 9 }, (_, i) => ({ tone: i ? 'x' : 'warn', text: ' ý ' + i })) }).map(p => p.tone + p.text).slice(0, 2).concat(A.cleanReview({ points: Array(9).fill({ tone: 'good', text: 'a' }) }).length), ['warný 0', 'infoý 1', 5]);
+
+}
+const show = () => {
+  const bad = results.filter(x => !x[0]);
+  document.getElementById('out').textContent = `${results.length - bad.length}/${results.length} đạt\n` +
+    bad.map(x => `SAI ${x[1]}: ra ${JSON.stringify(x[2])}, cần ${JSON.stringify(x[3])}`).join('\n');
+};
+show();
+
+/* ---------- Trợ lý AI: phần gửi đi, thử bằng máy chủ giả ----------
+   Thay fetch bằng một hàm trả lời theo kịch bản, nên không có gì ra mạng và không dùng key thật.
+   Cài đặt cũng là đồ giả (cfg), không đọc hay ghi cài đặt thật trên máy. */
+(async () => {
+  const realFetch = globalThis.fetch, cfg = { key: 'sk-ant-thu-' + 'x'.repeat(30), model: 'claude-opus-5-6', noFallback: false };
+  let queue = [], seen = [];
+  const res = (status, data, headers) => ({ ok: status >= 200 && status < 300, status, headers: { get: k => (headers || {})[k] || null }, json: async () => data });
+  const good = obj => res(200, { stop_reason: 'end_turn', model: 'claude-opus-5-6', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify(obj) }], usage: { input_tokens: 1000, output_tokens: 500 } });
+  const fail = (status, message, headers) => res(status, { type: 'error', error: { type: 'x', message }, request_id: 'req_t' }, headers);
+  const wrong = () => res(200, { stop_reason: 'schema_enforcement_failed', content: [] });
+  const run = async (list, extra) => {
+    queue = list; seen = [];
+    try { return await AI.call(Object.assign({ cfg, system: 's', content: 'c', schema: { type: 'object' } }, extra)); } catch (e) { return { code: e.code || String(e) }; }
+  };
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, init, body: JSON.parse(init.body) });
+    const next = queue.shift();
+    if (!next) throw new TypeError('kịch bản hết câu trả lời');
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  try {
+    let r = await run([good({ a: 1 })]);
+    eq('gửi: đọc được kết quả và ước tiền', [r.data, r.cost, seen.length], [{ a: 1 }, 364, 1]);
+    eq('gửi: đúng địa chỉ, kèm phần dự phòng', [seen[0].url, seen[0].init.method, seen[0].init.credentials, seen[0].body.fallbacks, seen[0].init.headers['anthropic-beta']], ['https://api.anthropic.com/v1/messages', 'POST', 'omit', 'default', 'server-side-fallback-2026-07-01']);
+    eq('gửi: key chỉ nằm ở đầu thư, không nằm trong thân', [seen[0].init.headers['x-api-key'] === cfg.key, seen[0].init.body.includes(cfg.key)], [true, false]);
+    r = await run([fail(529, 'Overloaded', { 'retry-after': '0.01' }), good({ a: 2 })]);
+    eq('gửi: máy chủ bận thì thử lại', [r.data, seen.length], [{ a: 2 }, 2]);
+    r = await run([fail(529, 'Overloaded', { 'retry-after': '0.01' }), fail(529, 'Overloaded', { 'retry-after': '0.01' }), fail(529, 'Overloaded', { 'retry-after': '0.01' }), good({ a: 2 })]);
+    eq('gửi: bận mãi thì thôi sau 3 lần', [r.code, seen.length], ['server', 3]);
+    r = await run([fail(401, 'invalid x-api-key'), good({ a: 3 })]);
+    eq('gửi: sai key thì dừng ngay', [r.code, seen.length], ['key', 1]);
+    r = await run([wrong(), good({ a: 4 })]);
+    eq('gửi: sai khuôn thì gửi lại một lần', [r.data, seen.length], [{ a: 4 }, 2]);
+    r = await run([wrong(), wrong(), good({ a: 5 })]);
+    eq('gửi: sai khuôn hai lần thì báo lỗi', [r.code, seen.length], ['schema', 2]);
+    r = await run([res(200, { stop_reason: 'refusal', content: [] }), good({ a: 6 })]);
+    eq('gửi: bị từ chối thì không gửi lại', [r.code, seen.length], ['refusal', 1]);
+    r = await run([fail(400, 'fallbacks: Extra inputs are not permitted'), good({ a: 7 })]);
+    eq('gửi: máy chủ không nhận phần dự phòng thì bỏ nó', [r.data, seen.length, 'fallbacks' in seen[1].body, 'anthropic-beta' in seen[1].init.headers], [{ a: 7 }, 2, false, false]);
+    r = await run([good({ a: 8 })], { model: 'claude-haiku-5-5' });
+    eq('gửi: Haiku không kèm dự phòng', ['fallbacks' in seen[0].body, 'anthropic-beta' in seen[0].init.headers, seen[0].body.model], [false, false, 'claude-haiku-5-5']);
+    const stopper = new AbortController();
+    stopper.abort();
+    r = await run([new DOMException('dừng', 'AbortError')], { signal: stopper.signal });
+    eq('gửi: bấm Dừng', r.code, 'stopped');
+    r = await run([], { cfg: { key: '', model: 'claude-opus-5-6' } });
+    eq('gửi: chưa có key thì không gửi gì', [r.code, seen.length], ['nokey', 0]);
+    // Một vòng đủ: gõ câu, AI giả trả lời, app soát lại.
+    const s2 = C.defaults();
+    queue = [good({ kind: 'expenses', expenses: [{ note: 'Cà phê', amount: 30000, date: '2026-12-22', category: 'Ăn uống', source: 'Tiền mặt', need: 'can', periods: 0 }], whatif: { note: '', amount: 0, periods: 0, source: '' }, lookup: { from: '', to: '', category: '', source: '', need: 'all', keywords: [] }, answer: '' })];
+    seen = [];
+    r = await AI.test(cfg.key, 'claude-opus-5-6', undefined, cfg).catch(e => ({ code: e.code }));
+    eq('thử kết nối: gửi câu mẫu, đọc ra đúng 30.000 đ', [seen.length, /cà phê 30k/.test(seen[0].body.messages[0].content), seen[0].body.output_config.format.type, r.ok], [1, true, 'json_schema', true]);
+    eq('thử kết nối: không gửi khoản chi nào của sổ', s2.expenses.length === 0 && !/\d\.\d{3}/.test(seen[0].body.messages[0].content), true);
+  } catch (e) {
+    eq('phần gửi đi chạy hết', String(e), 'không lỗi');
+  } finally {
+    globalThis.fetch = realFetch;
+    show();
+  }
+})();
 </script>
