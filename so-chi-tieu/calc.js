@@ -329,6 +329,15 @@
     state.months[ym].incomes.push(next);
     return ym;
   }
+  /* Đặt số tiết kiệm (số để dành) của một tháng. Số này nằm trong kế hoạch tháng và được trừ khỏi phần để chi tiêu.
+     Tháng chưa có kế hoạch thì lập kế hoạch chỉ gồm số này. Đặt về 0 mà tháng không có khoản thu nào thì bỏ luôn kế hoạch,
+     để tháng đó trở lại là "chưa có kế hoạch", giống lúc xóa khoản thu cuối cùng (hàm removeIncome). */
+  function setSaving(state, ym, amount) {
+    const p = state.months[ym];
+    if (!p) { if (amount > 0) state.months[ym] = { incomes: [], saving: amount }; return; }
+    p.saving = amount;
+    if (!p.incomes.length && !p.saving) delete state.months[ym];
+  }
   // Chép phần nhập tay của kế hoạch tháng `from` sang tháng `to`: thu nhập dự kiến và số để dành.
   // Khoản thu ghi theo ngày của tháng cũ không chép theo; khoản thu ghi theo ngày đang có ở tháng mới thì giữ nguyên.
   function copyPlan(state, from, to) {
@@ -497,5 +506,5 @@
     };
   }
 
-  root.Calc = { toISO, monthOf, addMonths, daysInMonth, parseMoney, splitInstallments, dueIn, isLater, summary, byCategory, byNeed, lastMonths, debtTotals, cleanState, defaults, sum, expensesIn, dueDate, isOverdue, daysBetween, plain, dayTotals, vsLastMonth, recursDue, goalInfo, onDay, addDays, firstDue, firstDueDate, cycleOf, autoDebtIds, bills, billOverdue, addBillingRules, buildItems, rateOf, parseRate, formatRate, parseRates, formatRates, PRESETS, addFees, fixSeasy, trueRate, settle, hoursLeft, setPaid, paidHistory, fixedIncomes, datedIncomes, hasFixedPlan, putIncome, findIncome, removeIncome, copyPlan };
+  root.Calc = { toISO, monthOf, addMonths, daysInMonth, parseMoney, splitInstallments, dueIn, isLater, summary, byCategory, byNeed, lastMonths, debtTotals, cleanState, defaults, sum, expensesIn, dueDate, isOverdue, daysBetween, plain, dayTotals, vsLastMonth, recursDue, goalInfo, onDay, addDays, firstDue, firstDueDate, cycleOf, autoDebtIds, bills, billOverdue, addBillingRules, buildItems, rateOf, parseRate, formatRate, parseRates, formatRates, PRESETS, addFees, fixSeasy, trueRate, settle, hoursLeft, setPaid, paidHistory, fixedIncomes, datedIncomes, hasFixedPlan, putIncome, findIncome, removeIncome, copyPlan, setSaving };
 })(globalThis);

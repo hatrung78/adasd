@@ -244,8 +244,8 @@ button.cat { width: calc(100% + 16px); margin: 0 -8px; padding: 9px 8px; border:
 .btn.wide { width: 100%; }
 .btn:active, .link:active, .filters button:active, .del:active { transform: scale(.97); }
 /* Nút thêm đứng riêng đầu trang (Thêm khoản nợ, Thêm quỹ). */
-.col > .btn.wide:not(.danger), .incomes > .btn.wide { background: var(--soft); color: var(--main-text); }
-.col > .btn.wide:not(.danger)::before, .incomes > .btn.wide::before { content: "+"; margin-right: 8px; font-weight: 500; }
+.col > .btn.wide:not(.danger), .incomes > .btn.wide, .savings > .btn.wide { background: var(--soft); color: var(--main-text); }
+.col > .btn.wide:not(.danger)::before, .incomes > .btn.wide::before, .savings > .btn.wide::before { content: "+"; margin-right: 8px; font-weight: 500; }
 .link { border: 0; background: none; color: var(--main-text); font-weight: 650; padding: 10px 4px; min-height: 44px; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .actions .btn { flex: 1; }
@@ -380,8 +380,19 @@ details[open] summary { margin-bottom: 6px; }
 .hist { border-top: 1px solid var(--line); }
 .hist .row { padding: 7px 0 7px 12px; font-size: 15px; }
 .goal h2 { margin: 0 0 8px; }
-.goal .bar { background: color-mix(in srgb, var(--k2) 16%, var(--card)); }
-.goal .bar i { background: var(--tick); }
+.goal .bar, .savings .bar { background: color-mix(in srgb, var(--k2) 16%, var(--card)); }
+.goal .bar i, .savings .bar i { background: var(--tick); }
+/* Thẻ Tiết kiệm ở trang Kế hoạch: số tiết kiệm của tháng ở trên, từng quỹ ở dưới, mỗi quỹ một nút Góp. */
+.savings > .rows + .bar { margin-top: 2px; }
+.savings .tip-line { margin: 8px 0 0; }
+.fund { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 10px 0; border-top: 1px solid var(--line); }
+.sub-h + .fund { border-top: 0; padding-top: 6px; }
+.fund .head { flex-wrap: nowrap; align-items: baseline; }
+.fund .head b { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.fund-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fund-foot .btn { flex: none; min-height: 40px; padding: 6px 18px; background: var(--soft); color: var(--main-text); }
+.savings > .btn.wide { margin-top: 10px; }
+.savings > .link { display: block; margin: 0 auto; }
 
 /* ---------- 9. Chuyển động ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
@@ -505,6 +516,17 @@ dialog[open]::backdrop { animation: fade .25s; }
 .prop > p { margin: 0 0 0 38px; }
 .prop.off .prop-set, .prop.off > p { display: none; }
 .prop.off .check b, .prop.off .check .num { color: var(--dim); font-weight: 500; }
+/* Thẻ đọc ảnh và thẻ quét thông báo: mỗi dòng có nút bút để đổi tên khoản đó. Bấm thì ô gõ hiện ngay dưới dòng.
+   Nút nằm ngay dưới số tiền. Chỗ đó luôn trống, vì dưới tên khoản lúc nào cũng có dòng ngày. Nhờ vậy tên khoản và số tiền vẫn rộng như ở các thẻ khác.
+   Dòng bỏ tích thì ẩn nút. */
+.prop-top { position: relative; }
+.prop .rename { position: absolute; top: 10px; right: -10px; min-width: 40px; min-height: 40px; padding: 0; color: var(--main-text); }
+.prop .rename svg { width: 19px; height: 19px; }
+.prop.off .rename { visibility: hidden; }
+.prop-name { display: flex; gap: 8px; margin-left: 38px; }
+.prop .prop-name input { flex: 1; min-width: 0; min-height: 40px; padding: 7px 10px; }
+.prop-name .btn { flex: none; min-height: 40px; padding: 6px 14px; }
+.prop.off .prop-name { display: none; }
 .tag.new { background: var(--soft); color: var(--main-text); }
 .tag.had { background: var(--fill); color: var(--dim); }
 .tag.in { background: color-mix(in srgb, var(--good) 15%, var(--card)); color: var(--good); }
@@ -520,9 +542,17 @@ dialog[open]::backdrop { animation: fade .25s; }
 .diff s, .diff b { overflow-wrap: anywhere; }
 .diff b { font-weight: 650; }
 .prop > .diff { margin-left: 38px; }
+/* Thẻ tiết kiệm: nhãn dài hơn ("Để chi tiêu") nên cột nhãn rộng hơn. */
+.diff.wide li { grid-template-columns: 88px minmax(0, 1fr); }
+/* Thẻ đề xuất tiết kiệm: mỗi việc chỉ có một ô chọn (tháng hoặc quỹ) nên ô đó rộng đủ để hiện trọn "Tháng 12/2026";
+   ghi chú dưới mỗi việc thụt vào thẳng hàng với chữ, không nằm dưới ô tích. */
+.saves .prop-set { grid-template-columns: minmax(0, 220px); }
+.chat .box .saves .prop > p { margin-left: 38px; }
 /* Thẻ sau khi đã sửa, đã xóa: dòng của khoản chi rồi tới các dòng trước → sau của nó. */
 .changed, .changed > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .changed .diff { margin: 0 0 6px 54px; }
+/* Thẻ tiết kiệm đã lưu: dòng không có biểu tượng danh mục nên ô trước → sau nằm thẳng mép trái. */
+.changed.flat .diff { margin-left: 0; }
 .item.was { pointer-events: none; }
 .item.was s { color: var(--dim); }
 .what { display: grid; gap: 8px; }
@@ -541,10 +571,10 @@ dialog[open]::backdrop { animation: fade .25s; }
 .ai-list { margin: 0; padding: 0 0 8px 18px; display: grid; gap: 8px; font-size: 14px; line-height: 1.45; color: var(--dim); }
 .ai-list b { color: var(--ink); font-weight: 600; }
 /* Thẻ nhận xét của AI ở trang Tổng quan. */
-.review-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.review-head h2 { margin: 0; }
+.review-head, .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.review-head h2, .card-head h2 { margin: 0; }
 /* Nút chữ vẫn cao 44px để dễ bấm, lề âm để dòng tiêu đề không bị đẩy cao lên. */
-.review-head .link { margin: -12px -4px -12px 0; font-size: 14.5px; }
+.review-head .link, .card-head .link { margin: -12px -4px -12px 0; font-size: 14.5px; }
 .review-head .link:disabled { color: var(--dim); }
 .review ul { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
 .review li { position: relative; padding-left: 18px; font-size: 15px; line-height: 1.4; color: var(--ink); }
@@ -609,10 +639,11 @@ dialog form.chat { height: 100%; gap: 0; padding: 0; grid-template-rows: auto mi
 .steps { margin: 0; padding-left: 22px; display: grid; gap: 7px; font-size: 14.5px; }
 .steps li::marker { color: var(--main-text); font-weight: 700; }
 
-.chat-hello { display: grid; gap: 12px; justify-items: center; margin: auto 0; padding: 8px 6px 4px; text-align: center; }
-.chat-hello .ico { width: 56px; height: 56px; border-radius: 18px; background: var(--soft); color: var(--main-text); }
-.chat-hello .ico svg { width: 28px; height: 28px; }
+.chat-hello { display: grid; gap: 10px; justify-items: center; margin: auto 0; padding: 8px 6px 4px; text-align: center; }
+.chat-hello .ico { width: 48px; height: 48px; border-radius: 16px; background: var(--soft); color: var(--main-text); }
+.chat-hello .ico svg { width: 24px; height: 24px; }
 .chat-hello p { margin: 0; max-width: 40ch; }
+.chat-hello p.small { max-width: 52ch; }
 .chat-hello .chips { justify-content: center; }
 .chat-hello .chips button { font-size: 14.5px; text-align: left; }
 

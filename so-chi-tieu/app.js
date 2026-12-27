@@ -265,6 +265,42 @@
     });
     $('#dlg input[name=amount]').focus();
   }
+  /* Thẻ Tiết kiệm ở trang Kế hoạch. Gom hai thứ vào một chỗ:
+     - Số tiết kiệm của tháng đang xem: là kế hoạch, được trừ khỏi phần để chi tiêu. Sửa bằng nút "Sửa số".
+     - Các quỹ: tiền đã để dành thật cho từng việc (Tết, sửa xe), ghi bằng nút Góp. Góp vào quỹ không trừ thêm vào phần để chi tiêu.
+     s: bản tổng kết của tháng đang xem (C.summary). Thẻ Quỹ ở trang Nợ, quỹ vẫn còn, là nơi đổi tên, đổi mục tiêu, xóa quỹ. */
+  function savingsCard(s) {
+    const cur = C.monthOf(today()), infos = state.goals.map(g => ({ g, x: C.goalInfo(g, cur) }));
+    const put = C.sum(state.goals.map(g => C.goalInfo(g, ym).thisMonth)), showPut = ym <= cur || put !== 0;
+    const tip = !s.saving ? `${monthName(ym)} chưa đặt số để dành. Bấm Sửa số để đặt.`
+      : ym !== cur || !state.goals.length ? '' : put >= s.saving ? 'Tháng này đã góp đủ số để dành.' : `Góp thêm ${fmt(s.saving - put)} đ nữa là đủ số để dành tháng này.`;
+    const funds = infos.map(({ g, x }) => {
+      const hint = !x.left ? 'Đã đủ mục tiêu' : !g.deadline ? `Còn thiếu ${fmt(x.left)} đ` : x.months ? `Góp ${fmt(x.perMonth)} đ mỗi tháng để kịp ${monthName(g.deadline).toLowerCase()}` : `Đã qua hạn ${monthName(g.deadline).toLowerCase()}, còn thiếu ${fmt(x.left)} đ`;
+      return `<div class="fund"><div class="head"><b>${esc(g.name)}</b><span class="num${x.left ? '' : ' good'}">${fmt(x.saved)} / ${fmt(g.target)}&nbsp;đ</span></div>
+        ${bar(Math.min(1, x.saved / g.target), `${g.name}: ${fmt(x.saved)} trên ${fmt(g.target)} đồng`)}
+        <div class="fund-foot"><span class="dim small">${hint}</span><button class="btn" data-act="put-goal" data-id="${g.id}" aria-label="${esc('Góp hoặc rút: ' + g.name)}">Góp</button></div></div>`;
+    }).join('');
+    return `<section class="card savings"><div class="card-head"><h2>Tiết kiệm</h2><button class="link" data-act="edit-saving">Sửa số</button></div>
+      <div class="rows"><div class="row"><span><i class="dot k2"></i>Để dành trong tháng</span>${vnd(s.saving)}</div>${showPut && state.goals.length ? `<div class="row"><span>Đã góp vào quỹ trong tháng</span>${vnd(put)}</div>` : ''}</div>
+      ${showPut && state.goals.length && s.saving > 0 ? bar(Math.min(1, put / s.saving), `Đã góp ${fmt(put)} trên ${fmt(s.saving)} đồng để dành trong tháng`) : ''}
+      ${tip ? `<p class="dim small tip-line">${tip}</p>` : ''}
+      <p class="sub-h"><span>Quỹ</span>${infos.length ? `<span class="num">Đang có ${fmt(C.sum(infos.map(i => i.x.saved)))}&nbsp;đ</span>` : ''}</p>
+      ${funds || '<p class="dim small" style="margin:0">Chưa có quỹ nào. Quỹ là nơi ghi tiền đã để dành cho một việc biết trước: Tết, sửa xe, điện thoại.</p>'}
+      <button class="btn wide" data-act="edit-goal">Thêm quỹ</button>
+      ${infos.length ? '<button class="link" data-act="open-goals">Sửa hoặc xóa quỹ</button>' : ''}</section>`;
+  }
+  // Sửa riêng số tiết kiệm của tháng đang xem, không đụng tới thu nhập. Mở từ nút "Sửa số" ở thẻ Tiết kiệm.
+  function savingForm() {
+    const s = C.summary(state, ym, today());
+    open(`<h2>Tiết kiệm ${monthName(ym).toLowerCase()}</h2><label class="amount-box"><span>Muốn để dành trong tháng</span><input class="amount" name="saving" data-money inputmode="numeric" autocomplete="off" value="${s.saving ? fmt(s.saving) : ''}" placeholder="0"></label>
+      <p class="dim small" style="margin:0">${s.income ? `Thu nhập ${fmt(s.income)} đ, nợ phải trả ${fmt(s.due)} đ. Để dành tối đa ${fmt(s.maxSaving)} đ thì vẫn đủ trả nợ.` : `${monthName(ym)} chưa nhập thu nhập.`} Số để dành được trừ khỏi phần để chi tiêu của tháng.</p>${buttons('Lưu')}`, f => {
+      const saving = money(f, 'saving');
+      if (!Number.isSafeInteger(saving)) return 'Số tiết kiệm chưa đúng.';
+      C.setSaving(state, ym, saving);
+      commit('Đã lưu số tiết kiệm');
+    });
+    $('#dlg input[name=saving]').focus();
+  }
 
   /* ---------- Các trang ---------- */
   const pages = {
@@ -347,7 +383,11 @@
     plan() {
       const s = C.summary(state, ym, today()), plan = state.months[ym], from = prevPlan();
       const due = C.dueIn(state, ym);
-      if (!plan) return `<div class="card empty"><p>${monthName(ym)} chưa có kế hoạch.</p><div class="actions">${from ? `<button class="btn primary" data-act="copy-plan">Dùng như ${monthName(from).toLowerCase()}</button>` : ''}<button class="btn" data-act="edit-plan">Nhập mới</button></div><button class="link" data-act="add-income">Ghi một khoản thu</button></div>`;
+      if (!plan) {
+        const none = `<div class="card empty"><p>${monthName(ym)} chưa có kế hoạch.</p><div class="actions">${from ? `<button class="btn primary" data-act="copy-plan">Dùng như ${monthName(from).toLowerCase()}</button>` : ''}<button class="btn" data-act="edit-plan">Nhập mới</button></div><button class="link" data-act="add-income">Ghi một khoản thu</button></div>`;
+        // Thẻ Tiết kiệm hiện ở mọi tháng, kể cả tháng chưa lập kế hoạch: lúc nào cũng thấy quỹ, góp được và đặt được số để dành.
+        return cols(none + savingsCard(s));
+      }
       const free = Math.max(0, s.budget);
       // Khoản thu có hai loại: thu nhập dự kiến nhập tay (không ghi ngày) và khoản thu ghi theo ngày, mới nhất ở trên.
       // bare: tháng này chưa có phần nhập tay, kế hoạch mới chỉ gồm các khoản thu ghi theo ngày.
@@ -358,7 +398,7 @@
           <div class="rows"><div class="row"><span><i class="dot k1"></i>Trả nợ</span>${vnd(s.due)}</div><div class="row"><span><i class="dot k2"></i>Tiết kiệm</span>${vnd(s.saving)}</div><div class="row"><span><i class="dot k3"></i>Để chi tiêu</span><b class="${s.budget < 0 ? 'bad' : ''}">${vnd(s.budget)}</b></div></div>
           ${s.shortage ? (bare ? `<p class="note">Thiếu <b>${fmt(s.shortage)} đ</b>: các khoản thu đã ghi chưa đủ cho nợ phải trả trong tháng.</p>` : `<p class="note">Thiếu <b>${fmt(s.shortage)} đ</b>. Muốn đủ, để dành tối đa <b>${fmt(s.maxSaving)} đ</b> tháng này.</p>`) : ''}
           ${bare ? '<p class="dim small" style="margin:0 0 10px">Thu nhập tháng này mới gồm các khoản thu đã ghi theo ngày. Có lương, khoản thu cố định hoặc muốn để dành thì nhập ở nút dưới đây.</p>' : ''}
-          <button class="btn primary wide" data-act="edit-plan">Sửa thu nhập và tiết kiệm</button>${bare && from ? `<button class="btn wide" data-act="copy-plan" style="margin-top:8px">Dùng như ${monthName(from).toLowerCase()}</button>` : ''}</section>`,
+          <button class="btn primary wide" data-act="edit-plan">Sửa thu nhập và tiết kiệm</button>${bare && from ? `<button class="btn wide" data-act="copy-plan" style="margin-top:8px">Dùng như ${monthName(from).toLowerCase()}</button>` : ''}</section>${savingsCard(s)}`,
         `<section class="card incomes"><h2>Các khoản thu</h2>
           ${fixed.length ? `${dated.length ? '<p class="sub-h"><span>Thu nhập dự kiến</span></p>' : ''}<div class="rows">${fixed.map(i => `<div class="row"><span>${esc(i.name)}</span>${vnd(i.amount)}</div>`).join('')}</div>` : ''}
           ${dated.length ? `<p class="sub-h"><span>Đã ghi theo ngày</span><span class="num">${dated.length} khoản · ${fmt(C.sum(dated.map(i => i.amount)))}&nbsp;đ</span></p><div>${shown.map(incomeRow).join('')}</div>${many ? `<button class="link" data-act="income-all">${full ? 'Thu gọn' : `Xem cả ${dated.length} khoản`}</button>` : ''}` : ''}
@@ -1001,6 +1041,7 @@
   const I_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const I_BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>';
   const I_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.3 11v5M13.7 11v5"/></svg>';
+  const I_PEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l1-4.2L16 4.8a2.2 2.2 0 0 1 3.2 3.2L8.7 18.5zM14.3 6.5l3.2 3.2"/></svg>';
   const srcById = id => state.srcs.find(s => s.id === id) || state.srcs[0];
   const catById = id => state.cats.find(c => c.id === id) || state.cats[state.cats.length - 1];
   const optionsOf = (list, id) => list.map(x => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -1098,16 +1139,21 @@
       const sumOf = list => `${fmt(C.sum(list.map(x => x.amount)))}&nbsp;đ`;
       return outs.length && ins.length ? `Lưu ${countText(outs.length, ins.length)}` : ins.length ? `Lưu ${ins.length} khoản thu · ${sumOf(ins)}` : outs.length ? `Lưu ${outs.length} khoản · ${sumOf(outs)}` : 'Chưa chọn khoản nào';
     };
+    // Tên hiện trên một dòng của thẻ đọc ảnh, thẻ quét thông báo. Khoản chi chưa có tên thì lấy tên danh mục.
+    const rowName = x => x.note || (x.flow === 'in' ? 'Khoản thu' : catById(x.cat).name);
+    // Nút bút của một dòng, nằm ngay dưới số tiền: bấm thì hiện ô gõ để đổi tên dòng đó trước khi lưu (xem startRename).
+    const penBtn = (x, k) => `<button type="button" class="icon-btn rename" data-x="rename" data-k="${k}" aria-label="${esc('Đổi tên: ' + rowName(x))}" title="Đổi tên">${I_PEN}</button>`;
     /* Một dòng tiền vào trong thẻ đề xuất, thẻ đọc ảnh, thẻ quét thông báo. Lưu thì nó thành một khoản thu ghi theo ngày.
-       f: tên trường của ô tích. when: chữ chỉ ngày. warn: lời nhắc. extra: phần thêm ở dưới (nguyên văn thông báo).
+       f: tên trường của ô tích. when: chữ chỉ ngày. warn: lời nhắc. extra: phần thêm ở dưới (nguyên văn thông báo). pen: nút đổi tên, chỉ thẻ đọc ảnh và thẻ quét thông báo mới có.
        had: app thấy khoản này đã có trong sổ. near: nó giống một khoản thu nhập dự kiến đã nhập sẵn (ai.js, matchIncomes). Hai loại này không tích sẵn. */
-    function inHTML(x, k, f, when, warn, extra) {
+    function inHTML(x, k, f, when, warn, extra, pen) {
       // Hai nhãn ngắn thay cho một nhãn dài, để màn hình hẹp tự xuống dòng giữa hai nhãn mà không tràn mép thẻ.
       const tag = `<i class="tag in">Tiền vào</i>${x.had ? ' <i class="tag had">Đã có trong sổ</i>' : x.near ? ' <i class="tag">Có thể đã có</i>' : ''}`;
       const why = x.had ? `Khớp với: ${x.had.name || 'Khoản thu'}, ${x.had.date ? dm(x.had.date) : 'thu nhập dự kiến ở Kế hoạch'}`
         : x.near ? `Giống khoản "${x.near.name || 'Thu nhập'}" ${fmt(x.near.amount)} đ đã nhập sẵn ở Kế hoạch. Nếu là một thì đừng tích, kẻo cộng hai lần.` : '';
+      const label = `<label class="check"><input type="checkbox" data-k="${k}" data-f="${f}" ${x.on ? 'checked' : ''}><span><b>${esc(x.note || 'Khoản thu')}</b><small>${esc(when)} ${tag}</small>${warn ? `<small class="warmtext">${esc(warn)}</small>` : ''}${why ? `<small>${esc(why)}</small>` : ''}</span><span class="num good">+${fmt(x.amount)}&nbsp;đ</span></label>`;
       return `<div class="prop${x.on ? '' : ' off'}">
-          <label class="check"><input type="checkbox" data-k="${k}" data-f="${f}" ${x.on ? 'checked' : ''}><span><b>${esc(x.note || 'Khoản thu')}</b><small>${esc(when)} ${tag}</small>${warn ? `<small class="warmtext">${esc(warn)}</small>` : ''}${why ? `<small>${esc(why)}</small>` : ''}</span><span class="num good">+${fmt(x.amount)}&nbsp;đ</span></label>
+          ${pen ? `<div class="prop-top">${label}${pen}</div>` : label}
           ${extra || ''}
         </div>`;
     }
@@ -1173,18 +1219,18 @@
         <div class="box">${rows.some(x => x.flow !== 'in') ? `<label class="field"><span>Ghi các khoản chi đã chọn vào nguồn</span><select data-f="scansrc">${optionsOf(pool, src.id)}</select></label>` : ''}
         <div class="props">${rows.map((x, k) => {
           const hit = x.match && state.expenses.find(e => e.id === x.match), cat = catById(x.cat);
-          if (x.flow === 'in') return inHTML(x, k, 'on', x.flags.length ? 'Không rõ ngày, tạm ghi hôm nay' : dateName(x.date), '');
+          if (x.flow === 'in') return inHTML(x, k, 'on', x.flags.length ? 'Không rõ ngày, tạm ghi hôm nay' : dateName(x.date), '', '', penBtn(x, k));
           const tag = hit ? '<i class="tag had">Đã có trong sổ</i>' : x.flow === 'out' ? '<i class="tag new">Chưa ghi</i>' : `<i class="tag">${FLOW[x.flow]}</i>`;
           return `<div class="prop${x.on ? '' : ' off'}">
-            <label class="check"><input type="checkbox" data-k="${k}" data-f="on" ${x.on ? 'checked' : ''}><span><b>${esc(x.note || cat.name)}</b><small>${esc(x.flags.length ? 'Không rõ ngày, tạm ghi hôm nay' : dateName(x.date))} ${tag}</small>${hit ? `<small>Khớp với: ${esc(hit.note || catById(hit.cat).name)}, ${esc(dm(hit.date))}</small>` : ''}</span>${vnd(x.amount)}</label>
+            <div class="prop-top"><label class="check"><input type="checkbox" data-k="${k}" data-f="on" ${x.on ? 'checked' : ''}><span><b>${esc(x.note || cat.name)}</b><small>${esc(x.flags.length ? 'Không rõ ngày, tạm ghi hôm nay' : dateName(x.date))} ${tag}</small>${hit ? `<small>Khớp với: ${esc(hit.note || catById(hit.cat).name)}, ${esc(dm(hit.date))}</small>` : ''}</span>${vnd(x.amount)}</label>${penBtn(x, k)}</div>
             <div class="prop-set"><select data-k="${k}" data-f="cat" aria-label="Danh mục">${optionsOf(state.cats, cat.id)}</select></div>
           </div>`;
         }).join('')}</div>${plusHint(rows.filter(x => x.flow === 'in'))}
         <div class="actions pair"><button type="button" class="btn" data-x="drop">Bỏ</button><button type="button" class="btn primary" data-x="save" ${on.length ? '' : 'disabled'}>${saveText(outOn, inOn)}</button></div>
-        <p class="dim small center">So lại số tiền với ảnh trước khi lưu. AI có thể đọc nhầm chữ số.</p></div>`;
+        <p class="dim small center">So lại số tiền với ảnh trước khi lưu. AI có thể đọc nhầm chữ số. Bấm hình cây bút để đổi tên một khoản.</p></div>`;
     }
     /* Quét thông báo: AI chép giao dịch từ chữ của thông báo, app so số tiền với chữ gốc rồi dò với sổ.
-       Mỗi dòng chọn lại được danh mục, nguồn tiền và số kỳ như thẻ đề xuất; bên dưới là nguyên văn thông báo để bạn đối chiếu. */
+       Mỗi dòng đổi được tên bằng nút bút; khoản chi chọn lại được danh mục, nguồn tiền và số kỳ như thẻ đề xuất; bên dưới là nguyên văn thông báo để bạn đối chiếu. */
     // Dòng "còn N thông báo chưa đọc" chỉ đúng ở tin cuối cùng. Thẻ cũ hơn thì phần còn lại đã được đọc ở bên dưới rồi.
     const lastMsg = i => i === chat.length - 1;
     const moreHTML = (m, i) => (m.left && lastMsg(i) ? `<p class="dim small">Còn ${m.left} thông báo chưa đọc. ${leftNotes.length ? '<button type="button" class="link inline" data-x="notes-more">Đọc tiếp</button>' : 'Bấm Quét thông báo để đọc tiếp.'}</p>` : '');
@@ -1201,16 +1247,16 @@
           const hit = x.match && state.expenses.find(e => e.id === x.match), cat = catById(x.cat), src = srcById(x.src), list = src.later ? tenors(src) : [];
           const tag = hit ? '<i class="tag had">Đã có trong sổ</i>' : x.flow === 'out' ? '<i class="tag new">Chưa ghi</i>' : `<i class="tag">${FLOW[x.flow]}</i>`;
           const warn = [x.flags.includes('amount') ? 'Không thấy số tiền này trong thông báo, bạn so lại nhé' : '', x.flags.includes('date') || x.flags.includes('nodate') ? 'Không rõ ngày, tạm ghi hôm nay' : ''].filter(Boolean).join('. ');
-          if (x.flow === 'in') return inHTML(x, k, 'on', dateName(x.date), warn, x.raw ? `<blockquote class="raw">${esc(x.raw)}</blockquote>` : '');
+          if (x.flow === 'in') return inHTML(x, k, 'on', dateName(x.date), warn, x.raw ? `<blockquote class="raw">${esc(x.raw)}</blockquote>` : '', penBtn(x, k));
           return `<div class="prop${x.on ? '' : ' off'}">
-            <label class="check"><input type="checkbox" data-k="${k}" data-f="on" ${x.on ? 'checked' : ''}><span><b>${esc(x.note || cat.name)}</b><small>${esc(dateName(x.date))} ${tag}</small>${warn ? `<small class="warmtext">${esc(warn)}</small>` : ''}${hit ? `<small>Khớp với: ${esc(hit.note || catById(hit.cat).name)}, ${esc(dm(hit.date))}</small>` : ''}</span>${vnd(x.amount)}</label>
+            <div class="prop-top"><label class="check"><input type="checkbox" data-k="${k}" data-f="on" ${x.on ? 'checked' : ''}><span><b>${esc(x.note || cat.name)}</b><small>${esc(dateName(x.date))} ${tag}</small>${warn ? `<small class="warmtext">${esc(warn)}</small>` : ''}${hit ? `<small>Khớp với: ${esc(hit.note || catById(hit.cat).name)}, ${esc(dm(hit.date))}</small>` : ''}</span>${vnd(x.amount)}</label>${penBtn(x, k)}</div>
             <div class="prop-set"><select data-k="${k}" data-f="cat" aria-label="Danh mục">${optionsOf(state.cats, cat.id)}</select><select data-k="${k}" data-f="src" aria-label="Nguồn tiền">${optionsOf(state.srcs, src.id)}</select>${list.length > 1 ? `<select data-k="${k}" data-f="n" aria-label="Số kỳ">${list.map(t => `<option value="${t}" ${t === tenorOf(x) ? 'selected' : ''}>${t} kỳ</option>`).join('')}</select>` : ''}</div>
             ${src.later ? `<p class="dim small">${esc(laterLine(x))}</p>` : ''}
             ${x.raw ? `<blockquote class="raw">${esc(x.raw)}</blockquote>` : ''}
           </div>`;
         }).join('')}</div>${plusHint(rows.filter(x => x.flow === 'in'))}
         <div class="actions pair"><button type="button" class="btn" data-x="drop">Bỏ</button><button type="button" class="btn primary" data-x="save" ${on.length ? '' : 'disabled'}>${saveText(outOn, inOn)}</button></div>
-        <p class="dim small center">Chữ trong khung xám là nguyên văn thông báo. Chưa ghi gì vào sổ cho tới khi bạn bấm Lưu.</p></div>`;
+        <p class="dim small center">Chữ trong khung xám là nguyên văn thông báo. Bấm hình cây bút để đổi tên một khoản. Chưa ghi gì vào sổ cho tới khi bạn bấm Lưu.</p></div>`;
     }
     /* Sửa, xóa khoản đã ghi. AI chỉ đưa điều kiện tìm và những gì cần đổi; app tự tìm trong sổ (ai.js, candidates).
        Mỗi dòng của thẻ giữ mã của một khoản chi. Lúc thẻ còn mở, phần "trước" luôn đọc từ sổ đang có,
@@ -1302,6 +1348,51 @@
         <div class="actions pair"><button type="button" class="btn" data-x="drop">Bỏ</button><button type="button" class="btn primary${del ? ' warn' : ''}" data-x="apply" ${picked.length ? '' : 'disabled'}>${picked.length ? (del ? `Xóa ${picked.length} khoản · ${fmt(C.sum(picked.map(v => v.e.amount)))}&nbsp;đ` : `Sửa ${picked.length} khoản`) : can ? 'Chưa chọn khoản nào' : `Không có khoản nào ${verb} được`}</button></div>
         <p class="dim small center">${can ? `Sổ chưa đổi gì cho tới khi bạn bấm ${Verb}.` : 'Sổ không đổi gì.'}</p></div>`;
     }
+    /* Đề xuất tiết kiệm: đặt số tiết kiệm của một tháng, góp vào quỹ, rút khỏi quỹ, lập quỹ mới.
+       AI chỉ nói bạn muốn làm gì. Số trước và sau do app tính bằng A.runSaves trên một bản chép của sổ;
+       bấm Lưu thì chính hàm đó chạy trên sổ thật (applySave), nên điều bạn thấy ở đây đúng là điều được ghi. */
+    const fundLabel = name => (/^quỹ(\s|$)/i.test(name) ? name : 'quỹ ' + name);
+    const saveTitle = (x, name) => (x.ym ? `Tiết kiệm ${monthName(x.ym).toLowerCase()}` : x.type === 'fund_new' ? `Lập ${fundLabel(x.name)}` : `${x.type === 'fund_in' ? 'Góp vào' : 'Rút khỏi'} ${name ? fundLabel(name) : 'quỹ'}`);
+    const saveSub = x => (x.type === 'month_set' ? 'Đặt số để dành của tháng' : x.type === 'month_add' ? 'Tăng số để dành của tháng' : x.type === 'month_sub' ? 'Giảm số để dành của tháng'
+      : x.type === 'fund_new' ? `Mục tiêu ${fmt(x.amount)} đ${x.deadline ? `, cần đủ vào ${monthName(x.deadline).toLowerCase()}` : ''}` : dateName(x.date));
+    const saveAmount = x => (x.type === 'fund_new' ? '' : x.type === 'month_set' ? vnd(x.amount)
+      : x.type === 'month_add' || x.type === 'fund_in' ? `<span class="num good">+${fmt(x.amount)}&nbsp;đ</span>` : `<span class="num">−${fmt(x.amount)}&nbsp;đ</span>`);
+    // Dòng "trước → sau" của một việc. Với số tiết kiệm của tháng thì có thêm dòng Để chi tiêu, khi tháng đó đã có thu nhập.
+    function saveDiff(x, r) {
+      const li = (label, a, b) => `<li aria-label="${esc(`${label}: trước là ${a}, sau là ${b}`)}"><span>${label}</span><div><s>${esc(a)}</s><i aria-hidden="true">→</i><b>${esc(b)}</b></div></li>`, d = n => `${fmt(n)} đ`;
+      if (x.type === 'fund_new') return '';
+      if (x.ym) return `<ul class="diff wide">${li('Tiết kiệm', d(r.before), d(r.after))}${Number.isFinite(r.left0) && Number.isFinite(r.left1) ? li('Để chi tiêu', d(r.left0), d(r.left1)) : ''}</ul>`;
+      return `<ul class="diff wide">${li('Trong quỹ', d(r.before), d(r.after))}</ul>`;
+    }
+    function saveHTML(m) {
+      if (m.status === 'saved') {
+        const done = m.items.filter(x => x.done && x.res), missed = m.items.filter(x => x.on && !x.done).length;
+        const canUndo = Boolean(chatUndo) && chatUndo.m === m && JSON.stringify(state) === chatUndo.after;
+        return `<div class="box"><p class="done">${I_OK}<span>Đã lưu ${done.length} thay đổi</span></p>
+          <div class="changed flat">${done.map(x => `<div><div class="item was"><span class="grow"><b>${esc(saveTitle(x, x.res.name))}</b><span class="meta">${esc(saveSub(x))}</span></span>${saveAmount(x)}</div>${saveDiff(x, x.res)}</div>`).join('')}</div>
+          ${missed ? `<p class="dim small">${missed} việc không làm được nên app bỏ qua.</p>` : ''}
+          ${m.unsaved ? '<p class="err">Chưa lưu được vào máy. Hãy tải file sao lưu trong Cài đặt.</p>' : ''}
+          ${canUndo ? '<p class="dim small">Lỡ tay? <button type="button" class="link inline" data-x="undo">Hoàn tác</button> ngay bây giờ. Sau khi sổ có thay đổi khác hoặc app được mở lại thì không hoàn tác được nữa.</p>' : '<p class="dim small">Xem và sửa tiếp ở trang Kế hoạch, thẻ Tiết kiệm.</p>'}</div>`;
+      }
+      if (m.status === 'dropped') return `<p class="say soft">${m.swapped ? 'Đề xuất này đã được thay bằng đề xuất mới bên dưới.' : 'Đã bỏ đề xuất tiết kiệm này, sổ không đổi gì.'} <button type="button" class="link inline" data-x="reopen">Mở lại</button></p>`;
+      const res = A.runSaves(A.draftOf(state), m.items, today(), () => uid('g')), can = res.filter(r => r.ok).length;
+      return `${m.say ? `<p class="say txt">${esc(m.say)}</p>` : ''}<div class="box"><div class="props saves">${m.items.map((x, k) => {
+        const r = res[k], bad = x.on && !r.ok, g = x.fund && state.goals.find(v => v.id === x.fund);
+        const flags = [x.flags.includes('month') ? 'AI ghi tháng lạ, app lấy tháng đang mở' : '', x.flags.includes('date') ? 'AI ghi ngày lạ, app đã đổi thành hôm nay' : '', x.flags.includes('deadline') ? 'AI ghi hạn lạ, app để là không gấp' : ''].filter(Boolean).join('; ');
+        const why = bad ? r.why + (r.pick ? (state.goals.length ? ' Bạn chọn quỹ ở dưới nhé.' : ' Lập quỹ trước ở trang Kế hoạch, thẻ Tiết kiệm.') : '') : '';
+        const notes = !r.ok ? '' : x.ym ? `${r.cut ? `<p class="dim small">${monthName(x.ym)} chỉ đang để dành ${fmt(r.before)} đ nên giảm về 0.</p>` : ''}${r.bare ? `<p class="warmtext small">${monthName(x.ym)} chưa nhập thu nhập. Số tiết kiệm vẫn được lưu, bạn nhập thu nhập ở trang Kế hoạch sau.</p>` : r.short ? `<p class="warmtext small">Sau khi đổi, thu nhập ${monthName(x.ym).toLowerCase()} không đủ cho trả nợ và tiết kiệm, thiếu ${fmt(r.short)} đ.</p>` : ''}`
+          : x.type === 'fund_new' ? '' : `<p class="dim small">Mục tiêu ${fmt(r.target)} đ, ${r.after >= r.target ? 'đã đủ' : `còn thiếu ${fmt(r.target - r.after)} đ`}.</p>`;
+        const pick = x.ym ? `<div class="prop-set"><select data-k="${k}" data-f="ym" aria-label="Tháng">${monthOptions(x.ym, C.monthOf(today()), 13)}</select></div>`
+          : x.type !== 'fund_new' && (r.pick || g) && state.goals.length > (g ? 1 : 0) ? `<div class="prop-set"><select data-k="${k}" data-f="fund" aria-label="Quỹ">${g ? '' : '<option value="">Chọn quỹ</option>'}${optionsOf(state.goals, g ? g.id : '')}</select></div>` : '';
+        return `<div class="prop${x.on ? '' : ' off'}">
+          <label class="check"><input type="checkbox" data-k="${k}" data-f="on" ${x.on && r.ok ? 'checked' : ''} ${bad ? 'disabled' : ''}><span><b>${esc(saveTitle(x, r.name || x.name))}</b><small>${esc(saveSub(x))}${flags ? ` · <span class="warmtext">${esc(flags)}</span>` : ''}</small>${why ? `<small class="warmtext">${esc(why)}</small>` : ''}</span>${saveAmount(x)}</label>
+          ${r.ok ? saveDiff(x, r.bare ? { before: r.before, after: r.after } : r) : ''}${x.on ? pick : ''}${notes}
+        </div>`;
+      }).join('')}</div>
+      ${m.dropped ? `<p class="dim small">Bỏ qua ${m.dropped} việc vì thiếu số tiền hoặc thiếu tên quỹ.</p>` : ''}
+      <div class="actions pair"><button type="button" class="btn" data-x="drop">Bỏ</button><button type="button" class="btn primary" data-x="save" ${can ? '' : 'disabled'}>${can ? `Lưu ${can} thay đổi` : m.items.some(x => x.on) ? 'Chưa lưu được việc nào' : 'Chưa chọn việc nào'}</button></div>
+      <p class="dim small center">Sổ chưa đổi gì cho tới khi bạn bấm Lưu.</p></div>`;
+    }
     // Chỉ thử lại được câu cuối cùng. Câu gửi ảnh hay thông báo thì chúng phải còn trong bộ nhớ (chưa đóng Trợ lý).
     const canRetry = i => { const u = chat[i - 1]; return Boolean(u) && (!u.pics || sentPics.length === u.pics) && (!u.notes || sentNotes.length === u.notes); };
     // Nút làm tiếp do AI đề nghị (ai.js, trường offer). Chỉ hiện dưới câu trả lời mới nhất.
@@ -1316,21 +1407,23 @@
       else if (m.kind === 'scan') body = scanHTML(m);
       else if (m.kind === 'notes') body = notesHTML(m, i);
       else if (m.kind === 'change') body = changeHTML(m);
+      else if (m.kind === 'save') body = saveHTML(m);
       else if (m.kind === 'error') {
         const last = i === chat.length - 1, u = chat[i - 1], again = last && canRetry(i);
         body = `<p class="say ${m.soft ? 'soft' : 'bad'}">${esc(m.text)}${last && u && !again ? (u.pics ? ' Muốn gửi lại thì chọn lại ảnh.' : u.notes ? ' Muốn đọc lại thì bấm Quét thông báo.' : '') : ''}</p>${again ? '<button type="button" class="link" data-x="again">Thử lại</button>' : ''}`;
-      } else body = `<p class="say txt">${esc(m.say)}</p>${m.kind === 'answer' ? '<p class="dim small">Con số lấy từ bảng do app tính sẵn. Lời diễn giải là của AI và có thể sai, bạn đối chiếu ở Tổng quan nhé.</p>' : ''}${m.offer && i === chat.length - 1 ? offerHTML(m.offer) : ''}`;
+      } else body = `<p class="say txt">${esc(m.say)}</p>${m.kind === 'answer' ? '<p class="dim small">Con số lấy từ bảng do app tính sẵn. Lời diễn giải là của AI và có thể sai, bạn đối chiếu ở Tổng quan hoặc Kế hoạch nhé.</p>' : ''}${m.offer && i === chat.length - 1 ? offerHTML(m.offer) : ''}`;
       return `<div class="msg bot" data-m="${i}">${body}${meta(m)}</div>`;
     }
-    const hello = () => `<div class="chat-hello"><span class="ico" aria-hidden="true">${I_STAR}</span><p><b>Chào bạn.</b> Gõ khoản chi hoặc khoản thu, hỏi về sổ, nhờ sửa hoặc xóa một khoản chi đã ghi. Cần chỉ cách làm thì cứ hỏi, hoặc bấm Gửi ảnh để gửi ảnh chụp màn hình cho Trợ lý xem.</p>
-      <div class="chips">${['ăn bún 45k, bán hàng được 400k', 'Tháng này ăn uống hết bao nhiêu?', 'Sửa khoản cà phê hôm qua thành 35k', 'Hướng dẫn mình bật Quét thông báo', 'Mua tai nghe 2 triệu trả góp 6 kỳ thì sao?'].map(t => `<button type="button" data-x="ex">${esc(t)}</button>`).join('')}</div>
-      <p class="dim small">Gửi cho AI: câu bạn gõ, ảnh bạn chọn, tên danh mục, tên nguồn tiền. Câu hỏi thì thêm bảng số tổng của tháng. Từ câu thứ hai, app gửi kèm tóm tắt vài lượt gần nhất để AI hiểu câu hỏi nối tiếp.</p></div>`;
+    const hello = () => `<div class="chat-hello"><span class="ico" aria-hidden="true">${I_STAR}</span><p><b>Chào bạn.</b> Gõ khoản chi, khoản thu, hỏi về sổ, nhờ sửa hay xóa khoản chi, đặt tiết kiệm, góp quỹ. Chưa rõ cách làm thì cứ hỏi, hoặc gửi ảnh chụp màn hình cho Trợ lý xem.</p>
+      <div class="chips">${['ăn bún 45k, bán hàng được 400k', 'Tháng này ăn uống hết bao nhiêu?', 'Sửa khoản cà phê hôm qua thành 35k', 'Tháng sau để dành 2 triệu', 'Hướng dẫn mình bật Quét thông báo', 'Mua tai nghe 2 triệu trả góp 6 kỳ thì sao?'].map(t => `<button type="button" data-x="ex">${esc(t)}</button>`).join('')}</div>
+      <p class="dim small">Gửi cho AI: câu bạn gõ, ảnh bạn chọn, tên danh mục, tên nguồn tiền, tên quỹ, trang và tháng đang mở. Câu hỏi thì thêm bảng số của tháng này, tháng đang mở và kế hoạch các tháng tới. Từ câu thứ hai, kèm tóm tắt vài lượt gần nhất.</p></div>`;
 
 
     /* ----- Danh sách tin ----- */
     function draw() { log.innerHTML = chat.length ? chat.map(msgHTML).join('') : hello(); newBtn.disabled = !chat.length; }
     function redraw(i) { const old = node(i); if (old) old.outerHTML = msgHTML(chat[i], i); }
-    const toEnd = () => { log.scrollTop = log.scrollHeight; };
+    // Chưa có tin nào thì đứng ở đầu lời chào: màn hình thấp vẫn thấy được câu chào và các gợi ý trước.
+    const toEnd = () => { log.scrollTop = chat.length ? log.scrollHeight : 0; };
     // Thêm một tin vào cuối. Hộp thoại đã đóng thì chỉ lưu, lần mở sau sẽ thấy.
     function push(m) {
       const before = chat.length - 1;
@@ -1367,7 +1460,7 @@
     function reply() {
       const u = chat[chat.length - 1], at = chat.length - 2;
       if (u.pics) return run('Đang xem ảnh, có thể mất nửa phút…', async signal => {
-        const r = await A.scan(sentPics, state, today(), signal, u.text, A.memory(chat.slice(0, -1), state));
+        const r = await A.scan(sentPics, state, today(), signal, u.text, A.memory(chat.slice(0, -1), state), undefined, { ym, page: titles[page] });
         const head = { role: 'ai', at: Date.now(), cost: r.cost, model: r.model, sent: r.sent };
         // Ảnh không phải sao kê hay hóa đơn (ví dụ ảnh chụp màn hình gửi để hỏi cách làm): AI trả lời bằng lời.
         // seen là mấy chữ AI tả tấm ảnh, giữ lại để câu sau AI còn nhớ, vì ảnh không được lưu và không gửi lại.
@@ -1389,7 +1482,8 @@
         return { role: 'ai', kind: 'notes', at: Date.now(), cost: r.cost, model: r.model, sent: r.sent, rows: r.rows, dropped: r.dropped, message: r.message, status: 'open', ids: [], inIds: [], noteIds, count: batch.length, left, swapped: false, again };
       });
       return run('Đang hỏi AI…', async signal => {
-        const r = await A.ask(u.text, state, today(), signal, A.memory(chat.slice(0, -1), state));
+        // Gửi kèm trang và tháng đang mở phía sau màn chat, để AI biết bạn đang nhìn gì mà không phải nhờ chụp màn hình.
+        const r = await A.ask(u.text, state, today(), signal, A.memory(chat.slice(0, -1), state), undefined, { ym, page: titles[page] });
         const m = { role: 'ai', kind: r.kind, at: Date.now(), cost: r.cost, model: r.model, sent: r.sent };
         if (r.kind === 'expenses') {
           Object.assign(m, { items: r.items.map(x => Object.assign({ on: true, n: 0 }, x)), ins: r.ins.map(x => Object.assign({}, x, { on: !x.had && !x.near })), status: 'open', ids: [], inIds: [], dropped: r.dropped, say: r.say, swapped: false });
@@ -1403,6 +1497,12 @@
           // AI báo đây là bản sửa lại của yêu cầu liền trước còn đang chờ: cất thẻ cũ đi cho khỏi lẫn.
           const old = chat[at];
           if (r.replace && old && old.kind === 'change' && old.status === 'open') { old.status = 'dropped'; old.swapped = true; if (form.isConnected) redraw(at); }
+        } else if (r.kind === 'save') {
+          // Đề xuất tiết kiệm: mọi việc được tích sẵn, sổ chỉ đổi khi bạn bấm Lưu.
+          Object.assign(m, { items: r.items.map(x => Object.assign({ on: true, done: false }, x)), dropped: r.dropped, status: 'open', say: r.say, swapped: false });
+          // AI báo đây là bản sửa lại của đề xuất tiết kiệm liền trước còn đang chờ: cất thẻ cũ đi, kẻo lưu cả hai.
+          const old = chat[at];
+          if (r.replace && old && old.kind === 'save' && old.status === 'open') { old.status = 'dropped'; old.swapped = true; if (form.isConnected) redraw(at); }
         } else if (r.kind === 'whatif') m.whatif = r.whatif;
         else if (r.kind === 'lookup') m.query = r.query;
         else { m.say = r.say; if (r.offer) m.offer = r.offer; }
@@ -1477,6 +1577,44 @@
         return e.id;
       }), on.map(x => x.date), ins.map(x => addIncome(x)));
     }
+    /* ----- Đổi tên một dòng ngay trên thẻ đọc ảnh hoặc thẻ quét thông báo, trước khi lưu -----
+       Bấm nút bút thì ô gõ hiện ngay dưới dòng đó. Gõ tới đâu, tên trên dòng đổi tới đó; gõ trống thì giữ tên cũ.
+       Ở đây không vẽ lại cả thẻ: vẽ lại đúng lúc ngón tay đang bấm một nút khác của thẻ (ví dụ nút Lưu) sẽ làm hụt cú bấm đó. */
+    function nameRow(t) {
+      const box = t.closest('[data-m]'), m = box ? chat[Number(box.dataset.m)] : null;
+      const x = m && m.status === 'open' && (m.kind === 'scan' || m.kind === 'notes') ? m.rows[Number(t.dataset.k)] : null;
+      return x ? { x, row: t.closest('.prop') } : null;
+    }
+    function startRename(b) {
+      const r = nameRow(b);
+      if (!r) return;
+      let box = $('.prop-name input', r.row);
+      // Mỗi lúc chỉ mở một ô gõ. Ô đang mở ở dòng khác thì đóng lại; tên gõ ở đó đã được lưu từng chữ.
+      $$('.prop-name', log).forEach(el => { if (!r.row.contains(el)) el.remove(); });
+      if (!box) {
+        b.parentElement.insertAdjacentHTML('afterend', `<div class="prop-name"><input type="text" data-k="${b.dataset.k}" data-f="note" data-was="${esc(r.x.note)}" value="${esc(r.x.note)}" maxlength="120" autocomplete="off" enterkeyhint="done" aria-label="Tên khoản" placeholder="Tên khoản"><button type="button" class="btn" data-x="rename-ok">Xong</button></div>`);
+        box = $('.prop-name input', r.row);
+      }
+      box.focus(); box.setSelectionRange(0, box.value.length);
+    }
+    // Chép tên đang gõ vào dòng của thẻ và vào chữ đậm trên dòng, rồi lưu ngay: app có bị tắt giữa chừng thì tên vừa gõ vẫn còn.
+    function typeName(t) {
+      const r = nameRow(t);
+      if (!r) return;
+      r.x.note = A.rename(t.value, t.dataset.was);
+      $('.check b', r.row).textContent = rowName(r.x);
+      $('.rename', r.row).setAttribute('aria-label', 'Đổi tên: ' + rowName(r.x));
+      store();
+    }
+    function endRename(t) {
+      if (!t) return;
+      typeName(t);
+      const row = t.closest('.prop');
+      t.closest('.prop-name').remove();
+      // Máy có chuột và bàn phím: trả con trỏ bàn phím về nút bút. Màn cảm ứng thì thôi, kẻo nút bút hiện viền như đang được chọn.
+      const pen = row && $('.rename', row);
+      if (pen && matchMedia('(pointer: fine)').matches) pen.focus({ preventScroll: true });
+    }
     /* ----- Sửa, xóa khoản đã ghi: chỉ chạy khi bạn bấm nút Sửa hoặc Xóa của thẻ ----- */
     // Sổ đổi thì các thẻ khác (tra sổ, thẻ đã ghi) cũng phải vẽ lại, vì chúng đọc thẳng từ sổ.
     const redrawAll = () => chat.forEach((_, k) => redraw(k));
@@ -1510,9 +1648,31 @@
       if (!m || !u || u.m !== m || m.status !== 'saved' || JSON.stringify(state) !== u.after) { if (m) redraw(i); return; }
       try { state = C.cleanState(JSON.parse(u.before)); } catch (e) { err.textContent = 'Không hoàn tác được: ' + e.message; return; }
       chatUndo = null;
-      m.rows.forEach(x => { x.done = false; x.was = null; x.now = null; });
+      if (m.kind === 'save') m.items.forEach(x => { x.done = false; delete x.res; });
+      else m.rows.forEach(x => { x.done = false; x.was = null; x.now = null; });
       m.status = 'open'; m.unsaved = false;
       err.textContent = commit('') ? '' : 'Đã hoàn tác, nhưng chưa lưu được vào máy. Hãy tải file sao lưu trong Cài đặt.';
+      store(); redrawAll();
+    }
+    /* ----- Tiết kiệm: số tiết kiệm của tháng và quỹ chỉ đổi khi bạn bấm Lưu trên thẻ ----- */
+    function applySave(i) {
+      const m = chat[i];
+      if (!m || m.kind !== 'save' || m.status !== 'open') return;
+      // Chạy đúng hàm đã dùng để tính phần xem trước, lần này trên sổ thật. Việc nào không làm được thì sổ không đổi ở việc đó.
+      const before = JSON.stringify(state), res = A.runSaves(state, m.items, today(), () => uid('g'));
+      let count = 0, month = '';
+      m.items.forEach((x, k) => {
+        const r = res[k];
+        if (!r.ok) return;
+        x.done = true; count += 1;
+        x.res = Object.assign({ before: r.before, after: r.after, name: r.name || '' }, x.ym && !r.bare ? { left0: r.left0, left1: r.left1 } : {}, r.target ? { target: r.target } : {});
+        if (x.ym) month = x.ym;
+      });
+      if (!count) { redraw(i); return; }
+      // Trang phía sau chuyển sang tháng vừa đổi, để đóng màn chat là thấy ngay con số mới.
+      if (month) ym = month;
+      m.status = 'saved'; m.unsaved = !commit('');
+      chatUndo = { m, before, after: JSON.stringify(state) };
       store(); redrawAll();
     }
     // Bấm "Ghi khoản mua này" ở thẻ tính thử: thêm một đề xuất mới bên dưới, không cần hỏi lại AI.
@@ -1624,10 +1784,10 @@
     /* ----- Xóa cuộc trò chuyện: hỏi lại ngay trong màn chat rồi mới xóa ----- */
     function askNew() {
       if (aiJob || !chat.length || $('.ask-new', log)) return;
-      const open = chat.some(m => m.status === 'open' && (m.kind === 'expenses' || ((m.kind === 'scan' || m.kind === 'notes' || m.kind === 'change') && m.rows.length)));
+      const open = chat.some(m => m.status === 'open' && (m.kind === 'expenses' || m.kind === 'save' || ((m.kind === 'scan' || m.kind === 'notes' || m.kind === 'change') && m.rows.length)));
       // Còn hoàn tác được lần sửa, xóa vừa rồi thì nói trước: xóa cuộc trò chuyện là hết đường hoàn tác.
       const undo = Boolean(chatUndo) && JSON.stringify(state) === chatUndo.after;
-      log.insertAdjacentHTML('beforeend', `<div class="msg bot ask-new new"><div class="box"><p>Xóa cuộc trò chuyện này? Các tin nhắn ở đây sẽ bị xóa khỏi máy và không lấy lại được. Sổ chi tiêu không đổi.${open ? ' Đề xuất chưa lưu cũng sẽ mất.' : ''}${undo ? ' Lần sửa, xóa vừa rồi sẽ không hoàn tác được nữa.' : ''}</p><div class="actions pair"><button type="button" class="btn" data-x="new-no">Giữ lại</button><button type="button" class="btn primary warn" data-x="new-yes">Xóa cuộc trò chuyện</button></div></div></div>`);
+      log.insertAdjacentHTML('beforeend', `<div class="msg bot ask-new new"><div class="box"><p>Xóa cuộc trò chuyện này? Các tin nhắn ở đây sẽ bị xóa khỏi máy và không lấy lại được. Sổ chi tiêu không đổi.${open ? ' Đề xuất chưa lưu cũng sẽ mất.' : ''}${undo ? ' Thay đổi vừa rồi trong sổ sẽ không hoàn tác được nữa.' : ''}</p><div class="actions pair"><button type="button" class="btn" data-x="new-no">Giữ lại</button><button type="button" class="btn primary warn" data-x="new-yes">Xóa cuộc trò chuyện</button></div></div></div>`);
       toEnd();
     }
     function startNew() {
@@ -1673,7 +1833,7 @@
       else if (x === 'notes-more') scanNotes(A.freshNotes(leftNotes, A.loadNotes().seen), false);
       else if (x === 'tip-no') closeTip();
       else if (!m) return;
-      else if (x === 'save') (m.kind === 'scan' ? saveScan : m.kind === 'notes' ? saveNotes : saveProps)(i);
+      else if (x === 'save') (m.kind === 'scan' ? saveScan : m.kind === 'notes' ? saveNotes : m.kind === 'save' ? applySave : saveProps)(i);
       else if (x === 'apply') applyChange(i);
       else if (x === 'undo') undoChange(i);
       else if (x === 'all') {
@@ -1689,20 +1849,36 @@
       }
       else if (x === 'take') take(i, b.dataset.src, Number(b.dataset.n));
       else if (x === 'again') again(i);
+      else if (x === 'rename') startRename(b);
+      else if (x === 'rename-ok') endRename($('input', b.closest('.prop-name')));
     });
     // Tích chọn, đổi danh mục, nguồn tiền, số kỳ trong một thẻ đang mở.
     log.addEventListener('change', ev => {
       const t = ev.target, field = t.dataset.f, box = t.closest('[data-m]'), i = box ? Number(box.dataset.m) : -1, m = chat[i];
+      // Ô đổi tên: tên được chép vào dòng và lưu ngay lúc gõ (typeName). Ở đây không vẽ lại thẻ, xem phần Đổi tên ở trên.
+      if (field === 'note') { typeName(t); return; }
       if (!field || !m || m.status !== 'open') return;
-      const k = Number(t.dataset.k), list = field === 'in' ? m.ins : m.kind === 'expenses' ? m.items : m.rows, p = list && list[k];
+      const k = Number(t.dataset.k), list = field === 'in' ? m.ins : m.kind === 'expenses' || m.kind === 'save' ? m.items : m.rows, p = list && list[k];
       if (field === 'scansrc') m.src = t.value;
       else if (!p) return;
+      // Thẻ tiết kiệm: chọn lại tháng, hoặc chọn quỹ khi app chưa biết là quỹ nào.
+      else if (field === 'ym') { if (!A.validMonth(t.value)) return; p.ym = t.value; p.flags = p.flags.filter(c => c !== 'month'); }
+      else if (field === 'fund') { const g = state.goals.find(v => v.id === t.value); if (!g) return; p.fund = g.id; p.name = g.name; }
       else if (field === 'on' || field === 'in') p.on = t.checked; // 'in': ô tích của một khoản thu trong thẻ đề xuất
       else if (field === 'n') p.n = Number(t.value);
       else if (field === 'cat' || field === 'src') { p[field] = t.value; if (field === 'cat') p.flags = p.flags.filter(c => c !== 'cat'); }
       store(); redraw(i);
       const same = $(`[data-m="${i}"] [data-f="${field}"]${field === 'scansrc' ? '' : `[data-k="${k}"]`}`, log);
       if (same) same.focus({ preventScroll: true });
+    });
+    // Gõ trong ô đổi tên: tên trên dòng đổi theo từng chữ. Enter là xong, và không được gửi cả khung chat đi.
+    log.addEventListener('input', ev => { if (ev.target.dataset.f === 'note') typeName(ev.target); });
+    log.addEventListener('keydown', ev => {
+      const t = ev.target;
+      if (t.dataset.f !== 'note' || ev.isComposing) return;
+      if (ev.key === 'Enter') { ev.preventDefault(); endRename(t); }
+      // Esc: bỏ tên đang gõ, trả tên cũ, và không để phím này đóng luôn màn trò chuyện.
+      else if (ev.key === 'Escape') { ev.preventDefault(); t.value = t.dataset.was; endRename(t); }
     });
 
     f.model.value = A.loadCfg().model; showModel();
@@ -1724,12 +1900,13 @@
       <fieldset class="field"><legend>Mô hình</legend><div class="chips tight">${A.MODELS.map(m => chip(m.id, m.short, m.id === cfg.model)).join('')}</div><p class="dim small" data-hint style="margin:6px 0 0"></p><p class="dim small" style="margin:4px 0 0">Một key dùng được mọi mô hình. Bạn đổi được bất cứ lúc nào, ngay trong màn trò chuyện.</p></fieldset>
       <div class="ai-bar"><button type="button" class="btn" data-x="test">Thử kết nối</button><small data-test role="status"></small></div>
       <details class="plain"><summary>App gửi gì cho AI?</summary><ul class="ai-list">
-        <li><b>Ghi khoản chi, khoản thu bằng một câu:</b> câu bạn gõ, tên danh mục, tên nguồn tiền, ngày hôm nay. Việc dò xem khoản thu đã có trong sổ chưa làm ngay trên máy.</li>
-        <li><b>Hỏi sổ:</b> thêm bảng số tổng của tháng này: thu nhập, để dành, đã tiêu, tổng theo danh mục, tên và số còn lại của từng khoản nợ, từng quỹ. Không gửi danh sách từng khoản chi hay từng khoản thu.</li>
+        <li><b>Ghi khoản chi, khoản thu bằng một câu:</b> câu bạn gõ, tên danh mục, tên nguồn tiền, tên các quỹ, ngày hôm nay, trang và tháng bạn đang mở. Việc dò xem khoản thu đã có trong sổ chưa làm ngay trên máy.</li>
+        <li><b>Hỏi sổ:</b> thêm bảng số tổng của tháng này, và của tháng bạn đang mở nếu là tháng khác: thu nhập, để dành, đã tiêu, tổng theo danh mục, từng kỳ nợ phải trả trong tháng, tên và số còn lại của từng khoản nợ, từng quỹ. Kèm theo là kế hoạch của 7 tháng tính từ tháng này: thu nhập, để dành, nợ phải trả, phần để chi tiêu. AI cần số của tháng khác thì app gửi thêm bảng của tháng đó. Không gửi danh sách từng khoản chi hay từng khoản thu.</li>
+        <li><b>Đặt tiết kiệm, góp quỹ bằng lời</b> (ví dụ tháng 2 để dành 2tr5, góp 500k vào quỹ Tết): AI nhận những thứ như khi ghi bằng một câu, rồi trả về việc cần làm: tháng nào, quỹ nào, bao nhiêu. Số trước và sau do app tính ngay trên máy. Sau khi bạn bấm Lưu, các con số đó nằm trong bản tóm tắt gửi kèm các câu sau.</li>
         <li><b>Hỏi theo điều kiện</b> (ví dụ tuần này cà phê hết bao nhiêu): AI nhận câu hỏi và bảng số tổng như trên, rồi trả về điều kiện lọc. App tự lọc và cộng trên máy.</li>
         <li><b>Sửa, xóa bằng lời</b> (ví dụ sửa khoản phở hôm qua thành 60k): AI nhận những thứ như khi ghi bằng một câu, rồi trả về điều kiện tìm và những gì cần đổi. App tự tìm khoản đó trong sổ ngay trên máy, không gửi danh sách khoản chi. Sau khi bạn bấm Sửa hoặc Xóa, tên, số tiền, ngày, danh mục và nguồn tiền của khoản vừa đổi nằm trong bản tóm tắt gửi kèm các câu sau.</li>
         <li><b>Trò chuyện nhiều lượt:</b> từ câu thứ hai, app gửi kèm bản tóm tắt tối đa ${A.MEMORY_TURNS} lượt gần nhất: câu bạn đã gõ và kết quả của nó (khoản đã đề xuất, điều kiện đã tra, tổng tiền tìm được, lời trợ lý đã trả lời). Nhờ vậy AI hiểu câu hỏi nối tiếp. Cuộc trò chuyện chỉ lưu trên máy này, không nằm trong file sao lưu. Bấm Xóa trong màn trò chuyện để xóa.</li>
-        <li><b>Gửi ảnh:</b> cả tấm ảnh bạn chọn (đã thu nhỏ), câu bạn gõ kèm, và bản tóm tắt cuộc trò chuyện như trên. Ảnh có gì thì AI thấy nấy, kể cả số dư hay tên người, nên xem lại trước khi gửi. Ảnh không được lưu trên máy; app chỉ giữ một hai câu AI tả tấm ảnh để hiểu câu hỏi nối tiếp. Ảnh sao kê, hóa đơn thì việc so với sổ làm ngay trên máy.</li>
+        <li><b>Gửi ảnh:</b> cả tấm ảnh bạn chọn (đã thu nhỏ), câu bạn gõ kèm, trang và tháng bạn đang mở, và bản tóm tắt cuộc trò chuyện như trên. Ảnh có gì thì AI thấy nấy, kể cả số dư hay tên người, nên xem lại trước khi gửi. Ảnh không được lưu trên máy; app chỉ giữ một hai câu AI tả tấm ảnh để hiểu câu hỏi nối tiếp. Ảnh sao kê, hóa đơn thì việc so với sổ làm ngay trên máy.</li>
         <li><b>Hỏi cách làm:</b> mỗi câu hỏi kèm một đoạn tả các màn hình của app và các bước cài Quét thông báo. Đoạn này giống nhau với mọi người, không có dữ liệu của bạn.</li>
         <li><b>Quét thông báo:</b> chữ của các thông báo mới trong file bạn chọn, mỗi lần tối đa ${A.NOTES_MAX} cái, gồm số tiền, số dư và tên người chuyển hoặc nhận nếu thông báo có ghi. Việc so với sổ làm ngay trên máy. Chữ của thông báo nằm lại trong cuộc trò chuyện cho tới khi bạn bấm Xóa; ngoài ra app chỉ nhớ một dấu ngắn của mỗi thông báo đã xử lý để lần sau không hỏi lại.</li>
         <li><b>Nhận xét tháng:</b> bảng số tổng của tháng, không có tên khoản nợ hay tên quỹ.</li>
@@ -1845,6 +2022,8 @@
     'money-tab': d => { moneyTab = d.v; render(); },
     'edit-goal': d => goalForm(d.id),
     'put-goal': d => putForm(d.id),
+    'edit-saving': savingForm,
+    'open-goals': () => { moneyTab = 'goals'; go('debts'); },
     'edit-recur': d => recurForm(d.id),
     'recur-add': d => {
       const hit = C.recursDue(state, today()).find(x => x.recur.id === d.id);

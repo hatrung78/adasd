@@ -364,7 +364,8 @@ eq('câu hỏi', [A.isQuestion('tháng này ăn uống hết bao nhiêu'), A.isQ
 eq('ghi một câu không gửi số tiền nào của sổ', /\d\.\d{3}/.test(rq.content), false);
 eq('ghi một câu có gửi tên danh mục và câu gõ', /- Ăn uống/.test(rq.content) && /cà phê 30k/.test(rq.content), true);
 eq('ảnh đứng trước chữ', sq.content.map(b => b.type), ['image', 'text']);
-eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required, sq.schema.required], [false, ['kind', 'expenses', 'incomes', 'replace', 'whatif', 'lookup', 'change', 'answer', 'offer'], ['kind', 'source', 'rows', 'message', 'answer', 'seen', 'offer']]);
+eq('khuôn đủ trường bắt buộc', [rq.schema.additionalProperties, rq.schema.required, sq.schema.required], [false, ['kind', 'expenses', 'incomes', 'replace', 'whatif', 'lookup', 'change', 'saves', 'months', 'answer', 'offer'], ['kind', 'source', 'rows', 'message', 'answer', 'seen', 'offer']]);
+eq('khuôn có phần tiết kiệm: sáu loại việc, mọi trường bắt buộc; có chỗ để AI xin thêm tháng', [rq.schema.properties.saves.items.required, rq.schema.properties.saves.items.properties.type.enum, rq.schema.properties.saves.items.additionalProperties, rq.schema.properties.months.items.type, rq.schema.properties.kind.enum.includes('save')], [['type', 'month', 'fund', 'amount', 'date', 'deadline'], ['month_set', 'month_add', 'month_sub', 'fund_in', 'fund_out', 'fund_new'], false, 'string', true]);
 eq('nhận xét tối đa 5 ý', A.cleanReview({ points: Array.from({ length: 9 }, (_, i) => ({ tone: i ? 'x' : 'warn', text: ' ý ' + i })) }).map(p => p.tone + p.text).slice(0, 2).concat(A.cleanReview({ points: Array(9).fill({ tone: 'good', text: 'a' }) }).length), ['warný 0', 'infoý 1', 5]);
 
 /* ----- Màn trò chuyện: chọn mô hình, nhớ câu trước, đọc lại cuộc trò chuyện đã lưu ----- */
@@ -521,6 +522,14 @@ const noteKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: noteTalk
 eq('lưu rồi đọc lại thẻ quét thông báo: giữ dòng, nguồn, số kỳ, chữ gốc, dấu vân tay', [noteKept[0].notes, noteKept[1].rows.length, noteKept[1].rows[3].src, noteKept[1].rows[3].n, noteKept[1].rows[0].raw, noteKept[1].rows[1].flags, noteKept[1].noteIds, noteKept[1].count, noteKept[1].left, noteKept[1].again], [4, 4, 's6', 3, recs[0].text, ['amount'], recs.map(r => r.id), 4, 7, false]);
 eq('lưu rồi đọc lại thẻ quét thông báo hai lần vẫn vậy', A.cleanThread({ v: 1, items: noteKept }), noteKept);
 eq('nhớ: kể lại lần quét thông báo', A.memory(noteKept, st).split('\n').slice(0, 2), ['Người dùng: [đưa 4 thông báo ngân hàng để ghi vào sổ]', 'Trợ lý: đọc 4 thông báo ngân hàng được 4 giao dịch: 2 khoản chi chưa có trong sổ, 1 khoản tiền vào chưa có trong sổ, 0 khoản đã có. Trạng thái: chưa ghi vào sổ.']);
+// Đổi tên một dòng ngay trên thẻ đọc ảnh, thẻ quét thông báo, trước khi lưu: gọn khoảng trắng, tối đa 120 ký tự, gõ trống thì giữ tên cũ.
+eq('đổi tên dòng trên thẻ: gọn khoảng trắng; gõ trống thì giữ tên cũ; tối đa 120 ký tự', [A.rename('  Tiền   hàng \n anh Nam ', 'KH chuyen tien'), A.rename('   ', 'KH chuyen tien'), A.rename('', ''), A.rename(null, ' cũ '), A.rename('a'.repeat(200), 'x').length], ['Tiền hàng anh Nam', 'KH chuyen tien', '', 'cũ', 120]);
+const renamed = JSON.parse(JSON.stringify(noteTalk));
+renamed[1].rows[0].note = A.rename('Cơm trưa <b>văn phòng</b>', renamed[1].rows[0].note);
+renamed[1].rows[2].note = A.rename(' Tiền hàng  anh Nam ', renamed[1].rows[2].note);
+const renamedKept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: renamed })));
+eq('đổi tên rồi lưu cuộc trò chuyện: tên mới còn nguyên, dòng khác và phần còn lại của dòng không đổi', [renamedKept[1].rows.map(r => r.note), renamedKept[1].rows.map(r => [r.amount, r.date, r.flow, r.on, r.raw])], [['Cơm trưa <b>văn phòng</b>', noteKept[1].rows[1].note, 'Tiền hàng anh Nam', noteKept[1].rows[3].note], noteKept[1].rows.map(r => [r.amount, r.date, r.flow, r.on, r.raw])]);
+eq('lời dặn cho AI có nói tới nút đổi tên trên thẻ, ở cả lời dặn gọn và lời dặn đủ', [/hình cây bút/.test(A.askSystem(false)), /hình cây bút/.test(A.askSystem(true))], [true, true]);
 eq('một tin của người dùng là chữ, hoặc ảnh (có thể kèm chữ), hoặc thông báo', A.cleanThread({ v: 1, items: [{ role: 'user', text: 'chữ', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'a' }, { role: 'user', text: '', pics: 2, notes: 3 }, { role: 'ai', kind: 'chat', say: 'b' }, { role: 'user', text: '', notes: 999 }, { role: 'ai', kind: 'chat', say: 'c' }] }).filter(m => m.role === 'user').map(m => [m.text, m.pics, m.notes]), [['chữ', 2, 0], ['', 2, 0], ['', 0, 40]]);
 
 /* ---------- Sửa, xóa khoản đã ghi bằng lời ----------
@@ -681,6 +690,118 @@ eq('thẻ đọc ảnh có tiền vào: lưu rồi đọc lại giữ dấu đã
 eq('nhớ: thẻ đọc ảnh đã lưu kể rõ mấy khoản chi, mấy khoản thu', A.memory(scanKept, si).split('\n')[1], 'Trợ lý: đọc ảnh được 2 dòng giao dịch: 1 khoản chi chưa có trong sổ, 1 dòng đã có. Trạng thái: đã ghi 1 khoản chi và 1 khoản thu vào sổ.');
 }
 
+}
+
+/* ---------- Tiết kiệm: số tiết kiệm của tháng, quỹ, và những gì Trợ lý thấy về tháng đang mở ----------
+   Sổ mẫu có tháng 2/2027 đúng như một trang Kế hoạch thật: thu nhập 10.000.000, trả nợ 3.858.900, tiết kiệm 1.800.000, để chi tiêu 4.341.100. */
+{
+const A = AI, T = '2026-12-27';
+const z = C.defaults();
+C.setSaving(z, '2027-03', 0);
+eq('đặt tiết kiệm 0 cho tháng chưa có kế hoạch: không lập kế hoạch', '2027-03' in z.months, false);
+C.setSaving(z, '2027-03', 500000);
+eq('đặt tiết kiệm cho tháng chưa có kế hoạch: lập kế hoạch chỉ gồm số đó', z.months['2027-03'], { incomes: [], saving: 500000 });
+C.setSaving(z, '2027-03', 0);
+eq('đặt về 0 mà tháng không có khoản thu: bỏ luôn kế hoạch', '2027-03' in z.months, false);
+z.months['2027-04'] = { incomes: [{ name: 'Lương', amount: 9000000 }], saving: 100000 };
+C.setSaving(z, '2027-04', 0);
+eq('đặt về 0 mà tháng có thu nhập: giữ kế hoạch và thu nhập', z.months['2027-04'], { incomes: [{ name: 'Lương', amount: 9000000 }], saving: 0 });
+C.setSaving(z, '2027-04', 700000);
+eq('sổ sau khi đặt tiết kiệm vẫn qua được cleanState', C.cleanState(JSON.parse(JSON.stringify(z))).months['2027-04'].saving, 700000);
+
+const sv = C.defaults();
+sv.months['2026-12'] = { incomes: [{ name: 'Lương', amount: 15000000 }], saving: 2000000 };
+sv.months['2027-02'] = { incomes: [{ name: 'Lương', amount: 10000000 }], saving: 1800000 };
+sv.debts = [{ id: 'd1', name: 'SEasy', items: [{ month: '2027-02', amount: 3858900, paid: false }], src: 's5', date: '2026-11-30' }];
+sv.goals = [{ id: 'g1', name: 'Tết', target: 10000000, deadline: '2027-02', log: [{ date: '2026-12-05', amount: 4000000 }] }, { id: 'g2', name: 'Quỹ dự phòng', target: 5000000, deadline: '', log: [{ date: '2026-11-10', amount: 2500000 }] }];
+const feb = A.viewOf({ ym: '2027-02', page: 'Kế hoạch tháng' }, T);
+
+// Trợ lý biết bạn đang mở trang nào, tháng nào.
+const rv = A.askRequest('tháng này còn bao nhiêu để chi tiêu?', sv, T, '', '', feb);
+eq('có tháng đang mở: gửi tên trang, tên tháng và tên các quỹ; không gửi số tiền của quỹ', [/Trong app, người dùng đang mở: trang Kế hoạch tháng, tháng 2\/2027\./.test(rv.content), /Quỹ tiết kiệm đang có:\n- Tết\n- Quỹ dự phòng/.test(rv.content), /4\.000\.000|10\.000\.000|2\.500\.000/.test(rv.content)], [true, true, false]);
+eq('không truyền tháng đang mở (thử kết nối): không thêm dòng nào', /đang mở|Quỹ tiết kiệm đang có/.test(A.askRequest('cà phê 30k', sv, T, '').content), false);
+eq('tháng đang mở sai dạng thì lấy tháng của hôm nay', [A.viewOf({ ym: '2027-13', page: 'x' }, T).ym, A.viewOf(undefined, T).ym, A.viewOf(undefined, T).page], ['2026-12', '2026-12', '']);
+const sv2 = A.scanRequest([{ type: 'image/jpeg', data: 'AAAA' }], sv, T, '', '', feb);
+eq('gửi ảnh: có dòng tháng đang mở, không kèm tên quỹ', [/đang mở: trang Kế hoạch tháng, tháng 2\/2027/.test(sv2.content[1].text), /Quỹ tiết kiệm đang có/.test(sv2.content[1].text)], [true, false]);
+eq('lời dặn: có loại save, có quy tắc tháng đang mở, và dặn không nhờ chụp màn hình để lấy số', [/"save": người dùng muốn đặt hoặc đổi số tiết kiệm/.test(A.askSystem(true)), /Trang và tháng đang mở:/.test(A.askSystem(false)), /đừng bảo người dùng chụp màn hình để lấy số/.test(A.askSystem(false)), /Đừng nhờ chụp màn hình chỉ để biết một con số trong sổ/.test(A.askSystem(false))], [true, true, true, true]);
+eq('câu nói chuyện tiết kiệm, quỹ không bị coi là dòng ghi sổ đơn giản', [A.isSimple('tháng 2 để dành 2tr5', ''), A.isSimple('góp 500k vào quỹ Tết', ''), A.isSimple('rút 200k khỏi quỹ', ''), A.isSimple('cà phê 30k', ''), A.isSimple('mua tai nghe 2 triệu trả góp 6 kỳ', '')], [false, false, false, true, true]);
+
+// Bảng số liệu gửi kèm câu hỏi: tháng hiện tại, tháng đang mở, rồi kế hoạch từng tháng.
+const sh = A.sheets(sv, ['2026-12', '2027-02'], T);
+eq('bảng số liệu: có bảng tháng hiện tại, bảng tháng đang mở và kế hoạch từng tháng', [(sh.match(/BẢNG SỐ LIỆU THÁNG/g) || []).length, /BẢNG SỐ LIỆU THÁNG 12\/2026/.test(sh), /BẢNG SỐ LIỆU THÁNG 2\/2027/.test(sh), /KẾ HOẠCH TỪNG THÁNG/.test(sh)], [2, true, true, true]);
+eq('bảng tháng đang mở: đúng các số của trang Kế hoạch', /Kế hoạch tháng: thu nhập 10\.000\.000; để dành 1\.800\.000; nợ và trả góp phải trả trong tháng 3\.858\.900; ngân sách chi tiêu 4\.341\.100\./.test(sh), true);
+eq('bảng tháng đang mở: kể từng kỳ nợ phải trả và mức để dành tối đa', [/Các kỳ phải trả trong tháng \(1 kỳ\):\n- SEasy: 3\.858\.900/.test(sh), /Để dành tối đa mà vẫn đủ trả nợ trong tháng: 6\.141\.100\./.test(sh)], [true, true]);
+eq('kế hoạch từng tháng: 7 tháng từ tháng này; tháng chưa lập thì nói rõ', [(A.outlook(sv, T).match(/^- Tháng /gm) || []).length, /- Tháng 2\/2027: thu nhập 10\.000\.000; nợ và trả góp phải trả 3\.858\.900; để dành 1\.800\.000; để chi tiêu 4\.341\.100/.test(sh), /- Tháng 1\/2027: chưa lập kế hoạch; nợ và trả góp phải trả 0/.test(sh)], [7, true, true]);
+eq('danh sách quỹ chỉ kể một lần, ở bảng đầu', [(sh.match(/Quỹ tiết kiệm:/g) || []).length, sh.indexOf('Quỹ tiết kiệm:') < sh.indexOf('BẢNG SỐ LIỆU THÁNG 2/2027')], [1, true]);
+eq('tháng xin thêm ở xa: có cả bảng lẫn dòng trong kế hoạch từng tháng', [/BẢNG SỐ LIỆU THÁNG 9\/2027/.test(A.sheets(sv, ['2026-12', '2027-09'], T)), /- Tháng 9\/2027: chưa lập kế hoạch/.test(A.sheets(sv, ['2026-12', '2027-09'], T))], [true, true]);
+eq('bảng cho nhận xét tháng không đổi: không kể từng kỳ nợ', /Các kỳ phải trả|Để dành tối đa/.test(A.facts(sv, '2027-02', T, true)), false);
+eq('tháng AI xin thêm: bỏ cái sai dạng, cái trùng, cái quá xa; tối đa 3', A.monthsOf(['2027-02', '2027-2', '2027-02', 'x', '2040-01', '2027-03', '2027-04', '2027-05'], T), ['2027-02', '2027-03', '2027-04']);
+eq('AI không ghi tháng nào thì danh sách rỗng', [A.monthsOf(undefined, T), A.monthsOf('2027-02', T)], [[], []]);
+
+// Soát các việc AI đề xuất.
+const S = (type, more) => Object.assign({ type, month: '', fund: '', amount: 0, date: '', deadline: '' }, more);
+const cs = A.cleanSaves([
+  S('month_set', { month: '2027-02', amount: 2500000 }), S('month_add', { amount: 500000 }), S('month_set', { month: '2099-01', amount: 0 }),
+  S('fund_in', { fund: 'quỹ tết', amount: 500000 }), S('fund_out', { fund: 'du lịch', amount: 200000, date: '2026-12-26' }), S('fund_new', { fund: 'Sửa xe', amount: 5000000, deadline: '2027-06' }),
+  S('fund_new', { amount: 5000000 }), S('fund_in', { fund: 'Tết', amount: 500 }), S('lạ', { amount: 5000 }), null
+], sv, T, '2027-02');
+eq('soát việc tiết kiệm: bỏ việc thiếu số tiền, thiếu tên quỹ mới, sai loại', [cs.items.length, cs.dropped], [6, 4]);
+eq('soát: tháng AI ghi thì giữ; không ghi thì lấy tháng đang mở; tháng lạ thì lấy tháng đang mở và gắn cờ', cs.items.slice(0, 3).map(x => [x.type, x.ym, x.amount, x.flags]), [['month_set', '2027-02', 2500000, []], ['month_add', '2027-02', 500000, []], ['month_set', '2027-02', 0, ['month']]]);
+eq('soát: tìm quỹ theo tên, bỏ chữ "quỹ" đứng đầu; không thấy thì giữ tên người dùng nói', cs.items.slice(3, 5).map(x => [x.type, x.fund, x.name, x.date]), [['fund_in', 'g1', 'Tết', T], ['fund_out', '', 'du lịch', '2026-12-26']]);
+eq('soát: quỹ mới giữ tên, mục tiêu, hạn', [cs.items[5].type, cs.items[5].name, cs.items[5].amount, cs.items[5].deadline], ['fund_new', 'Sửa xe', 5000000, '2027-06']);
+eq('soát: AI chỉ ghi chữ "quỹ" thì coi như chưa nói quỹ nào, không khớp bừa', A.cleanSaves([S('fund_in', { fund: 'quỹ', amount: 100000 })], sv, T, '2027-02').items.map(x => [x.fund, x.name]), [['', '']]);
+const one = C.defaults(); one.goals = [sv.goals[0]];
+eq('soát: không nói quỹ nào mà sổ chỉ có một quỹ thì là quỹ đó', A.cleanSaves([S('fund_in', { amount: 100000 })], one, T, '2026-12').items.map(x => [x.fund, x.name]), [['g1', 'Tết']]);
+
+// Làm thử trên bản chép của sổ, rồi làm thật: cùng một hàm.
+const it = list => A.cleanSaves(list, sv, T, '2027-02').items;
+const R = (target, list) => { let n = 0; return A.runSaves(target, list, T, () => 'gnew' + (++n)); };
+const d1 = A.draftOf(sv), before = JSON.stringify(sv);
+let rr = R(d1, it([S('month_set', { month: '2027-02', amount: 2500000 }), S('fund_in', { fund: 'quỹ Tết', amount: 500000 })]));
+eq('xem trước trên bản chép: sổ thật không đổi', JSON.stringify(sv) === before, true);
+eq('đặt tiết kiệm tháng 2: 1.800.000 thành 2.500.000; để chi tiêu 4.341.100 thành 3.641.100', [rr[0].ok, rr[0].before, rr[0].after, rr[0].left0, rr[0].left1, rr[0].short, rr[0].bare, rr[0].cut], [true, 1800000, 2500000, 4341100, 3641100, 0, false, false]);
+eq('góp quỹ Tết: 4.000.000 thành 4.500.000', [rr[1].ok, rr[1].fund, rr[1].name, rr[1].before, rr[1].after, rr[1].target], [true, 'g1', 'Tết', 4000000, 4500000, 10000000]);
+eq('bản chép đã đổi đúng: số tiết kiệm mới, dòng góp ghi ngày hôm nay', [d1.months['2027-02'].saving, d1.goals[0].log[1]], [2500000, { date: T, amount: 500000 }]);
+rr = R(A.draftOf(sv), it([S('month_add', { month: '2027-02', amount: 700000 }), S('month_sub', { month: '2027-02', amount: 5000000 }), S('month_set', { month: '2027-02', amount: 0 })]));
+eq('tăng rồi giảm quá tay: dừng ở 0 và báo; đặt lại đúng số đang có thì không tính là thay đổi', rr.map(r => [r.ok, r.before, r.after, Boolean(r.cut)]), [[true, 1800000, 2500000, false], [true, 2500000, 0, true], [false, 0, 0, false]]);
+rr = R(A.draftOf(sv), it([S('month_set', { month: '2027-02', amount: 7000000 })]));
+eq('để dành quá sức: vẫn làm được, kèm số còn thiếu', [rr[0].ok, rr[0].left1, rr[0].short], [true, -858900, 858900]);
+const d2 = A.draftOf(sv);
+rr = R(d2, it([S('month_set', { month: '2027-03', amount: 1000000 })]));
+eq('tháng chưa có kế hoạch: lập kế hoạch chỉ gồm số tiết kiệm, và báo là chưa có thu nhập', [rr[0].ok, rr[0].bare, d2.months['2027-03']], [true, true, { incomes: [], saving: 1000000 }]);
+const d3 = A.draftOf(sv);
+const list3 = it([S('fund_new', { fund: 'Sửa xe', amount: 5000000, deadline: '2027-06' }), S('fund_in', { fund: 'sửa xe', amount: 300000 }), S('fund_out', { fund: 'Tết', amount: 9000000 }), S('fund_in', { fund: 'du lịch', amount: 100000 }), S('fund_new', { fund: 'tết', amount: 1000000 }), S('fund_out', { fund: 'Quỹ dự phòng', amount: 500000 }), S('fund_out', { fund: 'dự phòng', amount: 9000000 })]);
+list3[5].on = false;
+rr = R(d3, list3);
+eq('lập quỹ rồi góp ngay trong một thẻ', [rr[0].ok, rr[0].fund, rr[1].ok, rr[1].fund, rr[1].before, rr[1].after, d3.goals[2]], [true, 'gnew1', true, 'gnew1', 0, 300000, { id: 'gnew1', name: 'Sửa xe', target: 5000000, deadline: '2027-06', log: [{ date: T, amount: 300000 }] }]);
+eq('rút quá số quỹ đang có: không làm, nói rõ', [rr[2].ok, rr[2].why, d3.goals[0].log.length, rr[6].why], [false, 'Quỹ Tết chỉ có 4.000.000 đ.', 1, 'Quỹ dự phòng chỉ có 2.500.000 đ.']);
+eq('quỹ chưa có: không làm, chờ bạn chọn quỹ', [rr[3].ok, rr[3].pick, rr[3].why], [false, true, 'Chưa có quỹ nào tên “du lịch”.']);
+eq('lập quỹ trùng tên: không làm', [rr[4].ok, rr[4].why, d3.goals.length], [false, 'Đã có quỹ tên “Tết” rồi.', 3]);
+eq('việc bỏ tích thì bỏ qua', [rr[5].ok, rr[5].skip, d3.goals[1].log.length], [false, true, 1]);
+eq('sổ sau khi lưu vẫn qua được cleanState', C.cleanState(JSON.parse(JSON.stringify(Object.assign({}, d3, { debts: [] })))).goals.map(g => g.name), ['Tết', 'Quỹ dự phòng', 'Sửa xe']);
+eq('góp vào quỹ khi sổ chưa có quỹ nào: nói rõ', A.runSaves(A.draftOf(C.defaults()), A.cleanSaves([S('fund_in', { fund: 'Tết', amount: 100000 })], C.defaults(), T, '2026-12').items, T, () => 'g')[0].why, 'Bạn chưa có quỹ nào.');
+
+// Câu trả lời của AI thành thẻ.
+const iv = A.interpret({ kind: 'save', saves: [S('month_set', { amount: 2500000 })], replace: true, answer: 'Mình đề xuất như sau.' }, sv, T, '2027-02');
+eq('AI đề xuất tiết kiệm: thành thẻ; tháng không ghi thì lấy tháng đang mở', [iv.kind, iv.items.map(x => [x.type, x.ym, x.amount]), iv.replace, iv.say, iv.dropped], ['save', [['month_set', '2027-02', 2500000]], true, 'Mình đề xuất như sau.', 0]);
+eq('không biết tháng đang mở thì lấy tháng của hôm nay', A.interpret({ kind: 'save', saves: [S('month_add', { amount: 100000 })], answer: '' }, sv, T).items[0].ym, '2026-12');
+eq('đề xuất tiết kiệm không có việc nào dùng được: hỏi lại, không lặp lời "đã lưu" của AI', [A.interpret({ kind: 'save', saves: [S('month_add', { amount: 0 })], answer: 'Đã lưu rồi nhé.' }, sv, T).kind, /Đã lưu/.test(A.interpret({ kind: 'save', saves: [], answer: 'Đã lưu rồi nhé.' }, sv, T).say), A.interpret({ kind: 'save', saves: [], answer: 'Bạn muốn góp vào quỹ nào?' }, sv, T).say], ['unclear', false, 'Bạn muốn góp vào quỹ nào?']);
+eq('AI vẫn đòi số liệu sau khi đã có bảng: nói thật là chưa lấy được số', /chưa lấy được số liệu/.test(A.interpret({ kind: 'need_data', answer: '', months: [] }, sv, T).say), true);
+
+// Thẻ tiết kiệm trong cuộc trò chuyện: nhớ sang lượt sau, lưu vào máy rồi đọc lại.
+const card = { role: 'ai', kind: 'save', at: 2, cost: 5, model: 'claude-opus-5-6', sent: [], say: '', dropped: 0, swapped: false, status: 'open', items: it([S('month_set', { month: '2027-02', amount: 2500000 }), S('fund_in', { fund: 'Tết', amount: 500000 })]).map(x => Object.assign({ on: true, done: false }, x)) };
+const th = [{ role: 'user', text: 'tháng 2 để dành 2tr5, góp 500k vào quỹ Tết', pics: 0, at: 1 }, card];
+eq('nhớ: thẻ tiết kiệm đang chờ bấm Lưu', A.memory(th, sv).split('\n')[1], 'Trợ lý: đề xuất tiết kiệm gồm 2 việc: đặt số tiết kiệm tháng 2/2027 thành 2.500.000 đ; góp 500.000 đ vào quỹ "Tết" ngày 2026-12-27. Trạng thái: đang chờ người dùng bấm Lưu, sổ chưa đổi.');
+eq('sau thẻ tiết kiệm, dòng ghi sổ ngắn vẫn được làm nhanh', A.isSimple('cà phê 30k', A.memory(th, sv)), true);
+const savedCard = JSON.parse(JSON.stringify(card));
+savedCard.status = 'saved';
+Object.assign(savedCard.items[0], { done: true, res: { before: 1800000, after: 2500000, name: '', left0: 4341100, left1: 3641100 } });
+Object.assign(savedCard.items[1], { done: true, res: { before: 4000000, after: 4500000, name: 'Tết', target: 10000000 } });
+const kept = A.cleanThread(JSON.parse(JSON.stringify({ v: 1, items: [th[0], savedCard] })));
+eq('thẻ tiết kiệm đã lưu: đọc lại giữ số trước và sau', [kept.length, kept[1].status, kept[1].items.map(x => [x.type, x.on, x.done, x.res])], [2, 'saved', [['month_set', true, true, { before: 1800000, after: 2500000, name: '', left0: 4341100, left1: 3641100 }], ['fund_in', true, true, { before: 4000000, after: 4500000, name: 'Tết', target: 10000000 }]]]);
+eq('nhớ: thẻ tiết kiệm đã lưu kể số trước và sau', A.memory(kept, sv).split('\n')[1], 'Trợ lý: đề xuất tiết kiệm gồm 2 việc: đặt số tiết kiệm tháng 2/2027 thành 2.500.000 đ (trước 1.800.000 đ, sau 2.500.000 đ); góp 500.000 đ vào quỹ "Tết" ngày 2026-12-27 (trước 4.000.000 đ, sau 4.500.000 đ). Trạng thái: người dùng đã bấm Lưu, sổ đã đổi.');
+const junk = A.cleanThread({ v: 1, items: [th[0], { role: 'ai', kind: 'save', status: 'saved', items: [{ type: 'month_set', ym: '2027-02', amount: 2500000, done: true }, { type: 'fund_in', fund: 'g1', name: 'Tết', amount: 500000, date: 'x' }, { type: 'x' }, null] }] });
+eq('thẻ tiết kiệm lưu sai khuôn: việc rác bị loại; ghi là đã lưu mà thiếu số trước và sau thì coi như đã bỏ', [junk[1].kind, junk[1].status, junk[1].items.length, junk[1].items[0].done, junk[1].items[0].flags], ['save', 'dropped', 1, false, []]);
 }
 const show = () => {
   const bad = results.filter(x => !x[0]);
@@ -843,6 +964,29 @@ show();
     queue = [good({ kind: 'statement', source: '', rows: [{ date: '2026-12-23', amount: 400000, note: 'CK den', category: 'Khác', need: 'can', flow: 'in' }, { date: '2026-12-26', amount: 250000, note: 'CK den', category: 'Khác', need: 'can', flow: 'in' }, { date: '2026-12-26', amount: 14000000, note: 'Luong T12', category: 'Khác', need: 'can', flow: 'in' }], message: '', answer: '', seen: '', offer: 'none' })]; seen = [];
     r = await AI.scan([{ type: 'image/jpeg', data: 'AAAA' }], sIn, '2026-12-27', undefined, '', '', cfg).catch(e => ({ code: e.code || String(e) }));
     eq('ảnh sao kê có tiền vào: dò khoản thu, nới 1 ngày; gần giống lương nhập sẵn thì đánh dấu', r.rows && r.rows.map(x => [x.had && x.had.date, x.near && x.near.name]), [['2026-12-22', null], [null, null], [null, 'Lương']]);
+    // Tháng đang mở: câu hỏi gửi kèm bảng của tháng hiện tại và của tháng đang mở. AI xin thêm tháng nào thì app gửi thêm bảng tháng đó.
+    const sV = C.defaults();
+    sV.months['2026-12'] = { incomes: [{ name: 'Lương', amount: 15000000 }], saving: 2000000 };
+    sV.months['2027-02'] = { incomes: [{ name: 'Lương', amount: 10000000 }], saving: 1800000 };
+    sV.goals = [{ id: 'g1', name: 'Tết', target: 10000000, deadline: '2027-02', log: [{ date: '2026-12-05', amount: 4000000 }] }];
+    const viewFeb = { ym: '2027-02', page: 'Kế hoạch tháng' }, textOf = k => (seen[k] ? seen[k].body.messages[0].content : '');
+    queue = [good(Object.assign({}, empty, { kind: 'answer', answer: 'Tháng 2/2027 còn 8.200.000 đ để chi tiêu.' }))]; seen = [];
+    r = await AI.ask('tháng này còn bao nhiêu để chi tiêu?', sV, '2026-12-27', undefined, '', cfg, viewFeb).catch(e => ({ code: e.code || String(e) }));
+    eq('hỏi khi đang mở tháng 2: một lần gọi, kèm bảng tháng 12 và bảng tháng 2, nói rõ đang mở trang nào', [seen.length, /BẢNG SỐ LIỆU THÁNG 12\/2026/.test(textOf(0)), /BẢNG SỐ LIỆU THÁNG 2\/2027/.test(textOf(0)), /ngân sách chi tiêu 8\.200\.000/.test(textOf(0)), /đang mở: trang Kế hoạch tháng, tháng 2\/2027/.test(textOf(0)), r.kind], [1, true, true, true, true, 'answer']);
+    queue = [good(Object.assign({}, empty, { kind: 'answer', answer: 'ok' }))]; seen = [];
+    r = await AI.ask('tháng này còn bao nhiêu để chi tiêu?', sV, '2026-12-27', undefined, '', cfg, { ym: '2026-12', page: 'Tổng quan' }).catch(e => ({ code: e.code || String(e) }));
+    eq('hỏi khi đang mở tháng hiện tại: chỉ một bảng tháng, vẫn có kế hoạch các tháng tới', [(textOf(0).match(/BẢNG SỐ LIỆU THÁNG/g) || []).length, /- Tháng 2\/2027: thu nhập 10\.000\.000/.test(textOf(0))], [1, true]);
+    queue = [good(Object.assign({}, empty, { kind: 'need_data', months: ['2027-05'] })), good(Object.assign({}, empty, { kind: 'need_data', months: ['2027-05', '2027-06'] })), good(Object.assign({}, empty, { kind: 'answer', answer: 'ok' }))]; seen = [];
+    r = await AI.ask('so sánh giúp mình tháng 5 và tháng 6', sV, '2026-12-27', undefined, '', cfg, viewFeb).catch(e => ({ code: e.code || String(e) }));
+    eq('AI xin thêm tháng: app gửi thêm đúng bảng tháng đó, tối đa 3 lần gọi', [seen.length, /BẢNG SỐ LIỆU/.test(textOf(0)), /BẢNG SỐ LIỆU THÁNG 5\/2027/.test(textOf(1)), /BẢNG SỐ LIỆU THÁNG 6\/2027/.test(textOf(1)), /BẢNG SỐ LIỆU THÁNG 6\/2027/.test(textOf(2)), r.kind, r.sent && r.sent.length], [3, false, true, false, true, 'answer', 3]);
+    queue = [good(Object.assign({}, empty, { kind: 'need_data', months: [] })), good(Object.assign({}, empty, { kind: 'need_data', months: [] })), good(Object.assign({}, empty, { kind: 'answer', answer: 'không tới đây' }))]; seen = [];
+    r = await AI.ask('tình hình tháng này', sV, '2026-12-27', undefined, '', cfg, viewFeb).catch(e => ({ code: e.code || String(e) }));
+    eq('AI cứ đòi số liệu dù đã có bảng: dừng sau hai lần gọi, nói thật là chưa lấy được', [seen.length, r.kind, /chưa lấy được số liệu/.test(r.say || '')], [2, 'unclear', true]);
+    // Đặt tiết kiệm, góp quỹ bằng lời: AI chỉ nói việc cần làm. Số của sổ không gửi đi, và sổ không đổi cho tới khi bấm Lưu.
+    queue = [good(Object.assign({}, empty, { kind: 'save', saves: [{ type: 'month_set', month: '', fund: '', amount: 2500000, date: '', deadline: '' }, { type: 'fund_in', month: '', fund: 'Tết', amount: 500000, date: '', deadline: '' }] }))]; seen = [];
+    r = await AI.ask('tháng này để dành 2tr5, góp 500k vào quỹ Tết', sV, '2026-12-27', undefined, '', cfg, viewFeb).catch(e => ({ code: e.code || String(e) }));
+    eq('đặt tiết kiệm bằng lời: thành thẻ; "tháng này" là tháng đang mở; quỹ tìm theo tên', [r.kind, r.items && r.items.map(x => [x.type, x.ym, x.fund, x.amount])], ['save', [['month_set', '2027-02', '', 2500000], ['fund_in', '', 'g1', 500000]]]);
+    eq('đặt tiết kiệm bằng lời: gửi tên quỹ, không gửi số tiền nào của sổ; mức suy nghĩ vừa; sổ không đổi', [seen.length, /Quỹ tiết kiệm đang có:\n- Tết/.test(textOf(0)), /4\.000\.000|10\.000\.000|15\.000\.000|1\.800\.000/.test(textOf(0)), seen[0] && seen[0].body.output_config.effort, sV.months['2027-02'].saving, sV.goals[0].log.length], [1, true, false, 'medium', 1800000, 1]);
   } catch (e) {
     eq('phần gửi đi chạy hết', String(e), 'không lỗi');
 
